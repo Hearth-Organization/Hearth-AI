@@ -19,3 +19,15 @@ see `docs/colibri.md`. The owner is Dragongamer9.
    defaults over a file that failed to read.
 6. She talks to the Hearth AI Command Center (`Hearth-Organization/hearth-ai-command-center`, `electron/ithil.cjs`) through
    `/v1`; keep the two in step.
+
+## Quality red flags (the owner, Dec 3, 2026: "EVERYTHING must work and look nice"; the same as Hearth OS's 16-23)
+
+7. **Fits every screen at any scale**: nothing bigger than the screen or cut off at 100-200 %; text stays sharp.
+8. **Every control does something**; one that can't work right now looks disabled and says why.
+9. **Shows the real state, never a saved guess** (awake, asleep, thinking, connected, which brain is in use).
+10. **Smooth and light**: one set of animation timings, Reduce motion followed, nothing busy at rest; she steps back
+    while he plays.
+11. **No dead ends**: every error in plain words with a button to fix it or try again; never a terminal.
+12. **Nothing missing makes her fail**: no network, Colibri or Ollama down, a broken file: she still opens, keeps her
+    memories and says what's missing.
+13. **Every bug the owner finds gets a test** in the same fix.
