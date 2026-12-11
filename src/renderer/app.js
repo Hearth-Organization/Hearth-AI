@@ -309,7 +309,8 @@ const shells = {
   </section>
   <section class="card" aria-label="AI Command Center"><div class="rowc" style="gap:12px"><h2>AI Command Center</h2><span class="muted14" data-part="linkstate"></span></div>
     <div class="set-row"><div class="l"><span>Let the Command Center connect</span><span>Her team lead can talk to her and hand her tasks. Her rules still apply.</span></div><input type="checkbox" data-set="allowCommandCenter" style="width:22px;height:22px;accent-color:var(--sage)"></div>
-    <div class="set-row"><div class="l"><span>Allow connections from my other devices</span><span>Off means only this PC can reach her</span></div><input type="checkbox" data-set="allowLanConnections" style="width:22px;height:22px;accent-color:var(--sage)"></div>
+    <div class="set-row"><div class="l"><span>Let my devices on the Hearth network connect</span><span data-part="hearthnet"></span></div><input type="checkbox" data-set="allowHearthNetwork" style="width:22px;height:22px;accent-color:var(--sage)"></div>
+    <div class="set-row"><div class="l"><span>Allow connections from my home network</span><span>With the key below. Off means only this PC and your Hearth network devices can reach her</span></div><input type="checkbox" data-set="allowLanConnections" style="width:22px;height:22px;accent-color:var(--sage)"></div>
     <div class="set-row"><div class="l"><span>Connection key</span><span data-part="linkfile"></span></div><div class="btns"><button type="button" class="btn sm" data-act="linkfile">Show key file</button><button type="button" class="btn sm warn" data-act="linkkey">Make a new key</button></div></div>
   </section>
 </main>`
@@ -543,6 +544,8 @@ const parts = {
   settings: {
     gen: (s) => esc(s.brain.generation),
     linkstate: (s) => (!s.link ? '' : !s.link.enabled ? 'Off' : s.link.connected ? 'Connected \u00b7 ' + esc(s.link.client || '') : 'Waiting for it on port ' + s.link.port),
+    // The Hearth network as it is right now (Hearth Link asked every minute), never a saved guess.
+    hearthnet: (s) => { const h = s.link && s.link.hearth; if (!h) return ''; if (!h.allowed) return 'Off: your other devices need the key'; if (!h.on) return esc(h.missing || 'The Hearth network is off on this PC') + '. She connects by herself once it\'s on'; return 'They connect by themselves, no key needed \u00b7 ' + esc(h.host || h.address) + (h.devices ? ' \u00b7 ' + h.devices + ' of your devices' : ''); },
     linkfile: (s) => (s.link ? esc(s.link.keyFile.replace(/^\/home\/[^/]+/, '~')) + ' \u00b7 the Command Center reads it from there' : ''),
     lineagenote: (s) => (s.growth ? esc(s.growth.nextNote) : ''),
     growstatus: (s) => {

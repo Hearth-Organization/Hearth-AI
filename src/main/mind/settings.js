@@ -27,6 +27,7 @@ const DEFAULTS = {
   notifyBeforeSwitchOff: false,
   allowCommandCenter: true,
   allowLanConnections: false,
+  allowHearthNetwork: true,  // Dec 11, 2026: his devices on the Hearth network connect by themselves, no key
   growWhileSleeping: true,
   growEveryDays: 3,
   hfToken: '',
