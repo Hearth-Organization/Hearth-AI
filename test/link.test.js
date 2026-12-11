@@ -91,11 +91,11 @@ test('a new key locks out the old one', async () => {
 test('Server mode on this PC can put her to sleep, and who reached her is noted (no keys)', async () => {
   const { mind, link, call, store } = await setup();
   try {
-    assert.equal((await call('POST', '/v1/sleep', {}, 'wrong')).status, 401);
-    const r = await call('POST', '/v1/sleep', {});
+    assert.equal((await call('POST', '/sleep', {}, 'wrong')).status, 401);
+    const r = await call('POST', '/sleep', {});
     assert.equal(r.status, 200);
     assert.equal(r.json.ok, true);
-    await call('GET', '/v1/status');
+    await call('GET', '/status');
     const seen = JSON.parse(fs.readFileSync(path.join(store.dir, 'link-clients.json'), 'utf8'));
     assert.equal(seen['Team lead'].via, 'this PC');
     assert.ok(!JSON.stringify(seen).includes(JSON.parse(fs.readFileSync(path.join(store.dir, 'connect.json'), 'utf8')).token));
