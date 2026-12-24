@@ -110,6 +110,8 @@ test('a part of her body she can\'t read is said, never shown as calm and health
   const b = feelings({ gpu: null, cpu: 3, ramUsedGB: 4, ramTotalGB: 32, fanRpm: null, diskUsedGB: null, diskTotalGB: 10 });
   for (const k of ['gpu', 'vram', 'fans', 'disk']) { const o = b.organs.find((x) => x.key === k); assert.equal(o.value, 0, k); assert.match(o.feel, /Can’t feel/); }
   assert.equal(b.gpuRead, false);
+  const { mind } = make(); mind.body = { state: b };
+  assert.match(snapshot(mind, {}).body.feeling, /can’t feel the GPU/);
 });
 test('"looks at you when you talk" is about talking, not about a picture file', async () => {
   const { mind, go } = make();

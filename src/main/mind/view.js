@@ -247,6 +247,7 @@ function snapshot(mind, extra) {
 }
 
 function defaultBodyFeeling(b) {
+  if (b.gpuRead === false) return 'I can’t feel the GPU right now, so I only know part of how my body is doing.';
   if (b.hot) return 'Hot. The GPU is working really hard. I’m slowing my thinking down so I don’t overheat.';
   if (b.strain >= 45) return 'A bit warm and busy. The GPU’s working hard on my thinking.';
   if (b.crowded) return 'Crowded. There’s not much room in my working memory right now.';

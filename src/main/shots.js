@@ -84,8 +84,12 @@ async function takeShots(dir, o) {
       win.webContents.send('navigate', 'talk');
       await wait(1500);
       found.light.inView = await cpu(6000);
-      mind.setStatus('resting', 'resting while the GPU is busy'); pushUpdate(); await wait(1500);
+      const playing = mind.playing;   // a game, as far as she can tell (else her next look at the GPU wakes her)
+      mind.playing = async () => ({ gaming: true, apps: ['a game'] });
+      mind.setStatus('resting', 'resting while the GPU is busy'); pushUpdate(); await wait(2500);
       found.light.whilePlaying = await cpu(8000);
+      found.light.statusThen = mind.state.status;
+      mind.playing = playing;
       mind.setStatus('awake', 'thinking'); win.hide(); pushUpdate(); await wait(1500);
       found.light.hidden = await cpu(8000);
       found.light.memoryMB = Math.round(app.getAppMetrics().reduce((n, m) => n + m.memory.workingSetSize, 0) / 1024);

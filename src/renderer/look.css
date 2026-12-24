@@ -7,6 +7,7 @@
 --side:#0f1322;--card:#141a2b;--card2:#1a2133;--line2:#1b2234;--btnline:#2f3850;--text2:#c9cfdd;--muted:#8a93ab;--muted2:#a3abc0;
 --sage:#a78bfa;--sage-l:#c4b5fd;--sage-d:#160f2a;--amber:#fbbf24;--amber-l:#fde68a;--amber-bg:#1f1708;--red:#f87171;--red-l:#fca5a5;--red-bg:#200d0d;--red-line:#7f1d1d;
 --green-bg:#0b1f14;--green-line:#166534;--head:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+:root{color-scheme:dark}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:13px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 button,input,textarea,select{font-family:inherit}
@@ -181,7 +182,7 @@ svg text{fill:var(--dim);font-size:10px}
 .brainc table.engt tr.rec td{background:rgba(129,140,248,.07)}
 .brainc select{background:var(--bg2);border:1px solid var(--line);border-radius:7px;color:var(--text);padding:6px 8px;font:inherit}
 .brainc h4.engg{margin:14px 0 2px;font-size:13px;letter-spacing:.5px;text-transform:uppercase;color:var(--acc)}
-.brainc select.uq{max-width:220px}
+.brainc select.uq{max-width:290px}
 
 /* What's wrong right now, on every screen (src/main/notices.js) */
 #notices{flex:none;max-height:45vh;overflow:auto}
@@ -218,7 +219,7 @@ svg text{fill:var(--dim);font-size:10px}
   body.nx{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr)}
   .top{grid-column:1;padding:6px 10px;gap:6px}
   .top .badge,.top .tpill[data-part="topfirsts"],.top .tpill[data-part="topquiet"]{display:none}
-  nav#nav{flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);padding:4px 8px;gap:2px}
+  nav#nav{flex-direction:row;overflow-x:auto;scrollbar-width:thin;border-right:0;border-bottom:1px solid var(--line);padding:4px 8px;gap:2px}
   nav#nav button{width:auto;flex:none;margin:0;padding:7px 10px;white-space:nowrap}
   nav#nav button.on{box-shadow:inset 0 -3px 0 var(--acc)}
   nav#nav .sec,nav#nav .navnote,nav#nav .navfoot{display:none}
