@@ -14,8 +14,15 @@ const die = (m) => { console.log('::error title=In-app update::' + m); process.e
   if (!fs.existsSync(exe)) die('the app isn\'t at ' + exe);
   const kind = await detectInstall({ env: {}, execPath: exe });
   if (kind !== 'deb') die('the installed app doesn\'t see itself as the .deb (' + kind + ')');
-  // As if something had gone missing from the installed copy: the update has to put it back.
-  execFileSync('sudo', ['rm', '-f', '/opt/Hearth AI/resources/app.asar']);
+  // An older version of her is installed first (the same .deb with a lower number), so this is a real update.
+  const v = () => execFileSync('dpkg-query', ['-W', '-f', '${Version}', 'hearth-ai'], { encoding: 'utf8' });
+  const now = v(), tree = path.join(os.tmpdir(), 'hearth-ai-old'), old = tree + '.deb', control = path.join(tree, 'DEBIAN', 'control');
+  execFileSync('dpkg-deb', ['-R', file, tree]);
+  fs.writeFileSync(control, fs.readFileSync(control, 'utf8').replace(/^Version:.*$/m, 'Version: 0.0.1'));
+  execFileSync('dpkg-deb', ['-Znone', '--root-owner-group', '-b', tree, old], { stdio: 'ignore' });
+  execFileSync('sudo', ['dpkg', '-i', old], { stdio: 'ignore' });
+  fs.rmSync(tree, { recursive: true, force: true }); fs.rmSync(old);
+  if (v() !== '0.0.1') die('the older version didn\'t install');
   const sum = createHash('sha256').update(fs.readFileSync(file)).digest('hex'), states = [];
   const up = createDebUpdater({
     version: '0.0.1', dir: path.join(os.tmpdir(), 'hearth-ai-ci-update'), elevate: ['sudo'], emit: (s) => { if (states.at(-1) !== s.state) states.push(s.state); if (s.message) console.log(s.message); },
@@ -24,10 +31,8 @@ const die = (m) => { console.log('::error title=In-app update::' + m); process.e
       : url === 'sums' ? { ok: true, text: async () => sum + '  ' + name + '\n' } : { ok: true, body: fs.createReadStream(file) }),
   });
   await up.check(); await up.download();
-  // The same version again: apt-get needs to be told that's fine; his updates are always newer.
-  execFileSync('sudo', ['dpkg', '--remove', 'hearth-ai'], { stdio: 'ignore' });
   await up.install();
   if (states.join() !== 'checking,available,downloading,ready,installing,installed') die('the update went ' + states.join(', '));
-  if (!fs.existsSync('/opt/Hearth AI/resources/app.asar')) die('the update didn\'t put the app back');
-  console.log('::notice title=In-app update::check, download, checksum and install of the real .deb: ' + states.join(', '));
+  if (v() !== now || !fs.existsSync('/opt/Hearth AI/resources/app.asar')) die('after the update the installed version is ' + v() + ', not ' + now);
+  console.log('::notice title=In-app update::check, download, checksum and install of the real .deb, 0.0.1 to ' + now + ': ' + states.join(', '));
 })().catch((e) => die(e.stack));

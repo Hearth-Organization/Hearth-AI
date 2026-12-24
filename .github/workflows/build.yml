@@ -33,7 +33,7 @@ jobs:
         run: |
           npx electron-builder --linux deb --publish never
           test "$(ls dist/*.deb | wc -l)" = 1 || { echo "::error::expected one .deb"; exit 1; }
-      - name: The .deb installs, and the app's own updater installs it over itself
+      - name: The .deb installs, and the app's own updater takes an older one to it
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq xvfb ./dist/*.deb > /dev/null || { echo "::error::the .deb doesn't install"; exit 1; }
