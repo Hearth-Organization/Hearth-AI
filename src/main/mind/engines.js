@@ -254,6 +254,15 @@ class ColibriBrain {
 
 const REST_MS = [30000, 60000, 120000, 300000];
 
+// Where an engine is, in his words: this PC, his Hearth device by name, or the address he typed.
+function placeOf(url, found) {
+  let h = '';
+  try { h = new URL(url).hostname.replace(/^\[|\]$/g, ''); } catch (_) { return 'this PC'; }
+  if (/^(127\.|localhost$|::1$)/.test(h)) return 'this PC';
+  if (found && found.device && found.url === url) return found.device;
+  return h;
+}
+
 class BrainRouter {
   // o: { getSettings, colibri, ollama, grownModel: () => 'ithil:gen-N' | null, colibriServes: () => bool, onSwitch(entry), now }
   constructor(o) {
@@ -342,7 +351,13 @@ class BrainRouter {
     return r;
   }
 
-  embed(texts) { return this.ollama.embed(texts); }
+  // Memory search needs Ollama. When it was just checked and isn't there, don't wait for it on every message: she finds
+  // memories by their words until it's back.
+  embed(texts) {
+    const l = this.lastCheck.ollama;
+    if (l && !l.ok && this.now() - (this.lastCheck.at || 0) < 45000) return Promise.reject(new Error('Ollama isn’t answering'));
+    return this.ollama.embed(texts);
+  }
   pull(model, onProgress) { return this.ollama.pull(model, onProgress); }
   // Colibri has no unload call; its experts stay where its own planner put them (see docs/colibri.md).
   unload() { return this.ollama.unload(); }
@@ -363,6 +378,9 @@ class BrainRouter {
     return { ok: !!(c && c.ok) || !!l.ok, models: l.models || [], ollama: l, colibri: c };
   }
 
+  // He pressed Try again: no more resting, ask Colibri on the next thought.
+  wakeUp() { this.restUntil = 0; this.fails = 0; this.lastReason = null; }
+
   stats() {
     const st = this.answering === 'colibri' ? this.colibri.stats : this.ollama.stats;
     return st || { tokensPerSec: null };
@@ -372,7 +390,11 @@ class BrainRouter {
     const s = this.getSettings();
     const c = this.lastCheck.colibri, l = this.lastCheck.ollama;
     const p = this.plan([], {});
+    // Who would answer right now, from the last check (null: neither can; undefined: not checked yet), and where.
+    const cOk = !!(c && c.ok) && p.order[0] === 'colibri', lOk = !!(l && l.ok);
+    const now = !this.lastCheck.at ? undefined : cOk ? 'colibri' : lOk ? 'ollama' : null;
     return {
+      now, checkedAt: this.lastCheck.at || null, place: now ? placeOf(now === 'colibri' ? c.url : this.ollama.url, now === 'ollama' ? this.ollama.found : null) : '',
       mode: this.mode(),
       answering: this.answering || p.order[0],
       model: this.lastModel || (p.order[0] === 'colibri' ? (c && c.model) : this.ollama.model),
@@ -635,4 +657,4 @@ async function catalog({ settings, env, regFile, run, served, grown, ramTotal, d
   return { source, cli, rows, ramGB: Math.round((ramTotal == null ? os.totalmem() : ramTotal) / GB), uncensored, uncensoredSource: ul.source, uncensoredUpdated: ul.updated };
 }
 
-module.exports = { loadModelList, assessUncensored, downloadModel, normModel, ColibriBrain, BrainRouter, EngineError, findColibri, readRegistry, registryFile, normUrl, toOpenAI, CATALOG, assess, recommend, fromColi, findColi, runColi, catalog, DEFAULT_COLIBRI };
+module.exports = { loadModelList, assessUncensored, downloadModel, normModel, ColibriBrain, BrainRouter, placeOf, EngineError, findColibri, readRegistry, registryFile, normUrl, toOpenAI, CATALOG, assess, recommend, fromColi, findColi, runColi, catalog, DEFAULT_COLIBRI };

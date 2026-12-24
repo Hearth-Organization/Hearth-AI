@@ -26,6 +26,9 @@ class Link {
     this.clients = new Set(); // live event streams
     this.lastSeen = 0;
     this.lastClient = null;
+    this.listening = false;
+    this.error = '';
+    this.fileError = '';
     this.file = this.store.p('connect.json');
     let saved = null;
     try { saved = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch (_) {}
@@ -41,16 +44,22 @@ class Link {
     this.hearthServer = null;
     this._hearthTimer = null;
   }
+  // Whole or not at all, private from its first byte. If it can't be written she still starts; the screen says why.
   writeFile() {
-    const lan = !!this.settings.get().allowLanConnections;
-    fs.writeFileSync(this.file, JSON.stringify({ app: 'hearth-ai', version: this.o.version || '', name: this.mind.state.name, host: '127.0.0.1', port: this.port, token: this.token, lan, api: '/v1' }, null, 2), { mode: 0o600 });
-    try { fs.chmodSync(this.file, 0o600); } catch (_) {}
+    const lan = !!this.settings.get().allowLanConnections, tmp = this.file + '.' + process.pid + '.tmp';
+    try {
+      fs.writeFileSync(tmp, JSON.stringify({ app: 'hearth-ai', version: this.o.version || '', name: this.mind.state.name, host: '127.0.0.1', port: this.port, token: this.token, lan, api: '/v1' }, null, 2), { mode: 0o600 });
+      fs.renameSync(tmp, this.file);
+      this.fileError = '';
+    } catch (e) { this.fileError = 'Her key file couldn’t be saved, so the Command Center can’t read the key'; try { fs.rmSync(tmp, { force: true }); } catch (_) {} }
   }
   newKey() { this.token = crypto.randomBytes(24).toString('hex'); this.writeFile(); return this.token; }
   connected() { return Date.now() - this.lastSeen < 90000 || this.clients.size > 0; }
   view() {
     const st = this.settings.get();
     return {
+      // Is her door really open? `error` says in plain words why not.
+      open: this.listening, error: this.error || this.fileError || '',
       enabled: st.allowCommandCenter !== false, connected: this.connected(), client: this.lastClient, port: this.port, lan: !!st.allowLanConnections, keyFile: this.file,
       // The Hearth network as it is now: { allowed, on, address, host, listening, missing }.
       hearth: { allowed: st.allowHearthNetwork !== false, on: Boolean(this.hearth.address), address: this.hearth.address, host: this.hearth.host, devices: this.hearth.peers.size, listening: Boolean(this.hearthServer) || Boolean(st.allowLanConnections && this.server && this.hearth.address), missing: this.hearth.missing },
@@ -114,9 +123,16 @@ class Link {
     const host = st.allowLanConnections ? '0.0.0.0' : '127.0.0.1';
     this.writeFile();
     this.server = http.createServer((req, res) => this.handle(req, res).catch((e) => this.send(res, 500, { error: String(e.message || e) })));
-    this.server.on('error', (e) => this.mind.emit('error', e));
-    this.server.listen(this.port, host, () => { if (!this.port) { this.port = this.server.address().port; this.writeFile(); } });
-    this._statusTimer = setInterval(() => this.broadcast('status', this.status()), 5000);
+    const srv = this.server;
+    srv.on('error', (e) => {
+      if (this.server !== srv) return;
+      this.listening = false;
+      this.error = e.code === 'EADDRINUSE' ? 'Something else on this PC is using port ' + this.port + ', so the Command Center can’t reach her' : 'Her door for the Command Center couldn’t open';
+      this.mind.emit('error', e); this.mind.emit('update');
+    });
+    srv.listen(this.port, host, () => {
+      if (this.server === srv) { this.listening = true; this.error = ''; this.mind.emit('update'); } if (!this.port) { this.port = this.server.address().port; this.writeFile(); } });
+    this._statusTimer = setInterval(() => { if (this.clients.size) this.broadcast('status', this.status()); }, 5000);
     // The Hearth network: by itself, at start and every minute (one small call to Hearth Link, nothing busy at rest).
     this.refreshHearth().catch(() => {});
     this._hearthTimer = setInterval(() => this.refreshHearth().catch(() => {}), HEARTH_CHECK_MS);
@@ -129,6 +145,8 @@ class Link {
     if (this.hearthServer) { try { this.hearthServer.close(); } catch (_) {} this.hearthServer = null; }
     for (const c of this.clients) { try { c.end(); } catch (_) {} }
     this.clients.clear();
+    this.listening = false;
+    this.error = '';
     if (this.server) { this.server.close(); this.server = null; }
   }
   address() { return this.server && this.server.address(); }
@@ -177,7 +195,7 @@ class Link {
       busy: !!s.activeTaskId,
       brain: Object.assign({ model: this.mind.growth ? this.mind.growth.activeModel() : null, generation: this.mind.growth ? this.mind.growth.active().gen : 0 },
         // 0.6 (added fields only): which engine is answering (colibri | ollama) and with which model.
-        this.mind.brain && this.mind.brain.status ? (() => { const e = this.mind.brain.status(); return { engine: e.answering, engineModel: e.model || null, engineMode: e.mode, tokensPerSec: e.tokensPerSec }; })() : {}),
+        this.mind.brain && this.mind.brain.status ? (() => { const e = this.mind.brain.status(); return { engine: e.answering, engineReachable: e.now != null, engineModel: e.model || null, engineMode: e.mode, tokensPerSec: e.tokensPerSec }; })() : {}),
       expression: require('./mind/view').expression(this.mind),
       version: this.o.version || ''
     };

@@ -254,12 +254,14 @@ class Live {
     const pins = evs.filter((x) => x.kind === 'memory.pin');
     const stats = { events: evs.length, active: 0, deleted: 0, erased: 0 };
     const facts = [];
+    const corrOf = new Map(), byId = new Map();
+    for (const x of evs) { byId.set(x.id, x); if (x.kind === 'memory.correct') { if (!corrOf.has(x.ref)) corrOf.set(x.ref, []); corrOf.get(x.ref).push(x); } }
     for (const p of pins) {
       const state = r.states[p.id];
       if (state === 'active') stats.active++; else if (state === 'marked_deleted') stats.deleted++; else if (state === 'erased') stats.erased++;
       const key = p.body && p.body.key; const hist = r.history[p.id] || [];
       const mem = key && key.startsWith('mem:') ? memKind[key.slice(4)] : null;
-      const corr = evs.filter((x) => x.kind === 'memory.correct' && x.ref === p.id);
+      const corr = corrOf.get(p.id) || [];
       facts.push({ pin: p.id, key: state === 'erased' ? null : (mem ? mem.kind.replace('_', ' ') : key && key.startsWith('mem:') ? 'memory' : key), memId: key && key.startsWith('mem:') ? key.slice(4) : null,
         value: state === 'erased' ? null : hist[hist.length - 1], was: hist.length > 1 ? hist[hist.length - 2] : null,
         from: '#' + p.id + (corr.length ? ' → #' + corr[corr.length - 1].id : ''), state, by: p.actor, at: Date.parse(p.ts) });
@@ -267,7 +269,7 @@ class Live {
     out.memory = { stats, facts: facts.reverse().slice(0, 300),
       messages: evs.filter((x) => (x.kind === 'owner.message' || x.kind === 'ithil.message') && !x.purged).slice(-150).reverse().map((x) => ({ id: x.id, who: x.actor, text: x.body && x.body.text, at: Date.parse(x.ts) })),
       reflections: evs.filter((x) => x.kind === 'reflection' && !x.purged).slice(-60).reverse().map((x) => ({ id: x.id, text: x.body && x.body.text, at: Date.parse(x.ts) })),
-      forgotten: evs.filter((x) => x.kind === 'memory.forget').slice(-60).reverse().map((x) => { const t = evs.find((y) => y.id === x.ref); return { id: x.ref, text: t && t.body && !t.purged ? (t.body.text || t.body.value || '') : '', at: Date.parse(x.ts) }; }) };
+      forgotten: evs.filter((x) => x.kind === 'memory.forget').slice(-60).reverse().map((x) => { const t = byId.get(x.ref); return { id: x.ref, text: t && t.body && !t.purged ? (t.body.text || t.body.value || '') : '', at: Date.parse(x.ts) }; }) };
     // Gate
     const rejects = evs.filter((x) => x.kind === 'gate.reject' && x.body);
     const count = {}; for (const x of rejects) count[x.body.limit] = (count[x.body.limit] || 0) + 1;
@@ -285,7 +287,7 @@ class Live {
     };
     // Signed settings changes
     out.signed = evs.filter((x) => x.kind === 'system.input' && x.body && x.body.applied === 'settings').slice(-8).reverse().map((x) => {
-      const cmd = evs.find((y) => y.id === x.body.ownerEvent);
+      const cmd = byId.get(x.body.ownerEvent);
       return { at: Date.parse(x.ts), key: x.body.key, summary: cmd && cmd.body && cmd.body.text ? cmd.body.text : x.body.key };
     });
     return out;

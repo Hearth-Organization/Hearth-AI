@@ -73,6 +73,22 @@ function defaultState(settings) {
   };
 }
 
+// Her saved state over the defaults. A part that isn't what it should be (a damaged file) is left at its default.
+function wholeState(base, saved) {
+  const out = Object.assign({}, base);
+  const s = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+  const map = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+  for (const k of Object.keys(s)) {
+    if (Array.isArray(base[k]) && !Array.isArray(s[k])) continue;
+    if (map(base[k])) { if (!map(s[k])) continue; out[k] = Object.assign({}, base[k], s[k]); continue; }
+    if ((typeof base[k] === 'number' || typeof base[k] === 'string') && s[k] == null) continue;
+    out[k] = s[k];
+  }
+  for (const k of DRIVE_KEYS) if (typeof out.drives[k] !== 'number' || !Number.isFinite(out.drives[k])) out.drives[k] = base.drives[k];
+  for (const w of ['start', 'now']) { if (!map(out.traits[w])) out.traits[w] = Object.assign({}, base.traits[w]); for (const k of TRAIT_KEYS) if (typeof out.traits[w][k] !== 'number') out.traits[w][k] = base.traits[w][k]; }
+  return out;
+}
+
 class Mind extends EventEmitter {
   constructor(o) {
     super();
@@ -94,7 +110,11 @@ class Mind extends EventEmitter {
       this.emit('update');
     };
     this.growth = null;
-    this.state = Object.assign(defaultState(this.settings.get()), this.store.readState('state', {}));
+    this.hadState = this.store.everHad('state');
+    this.state = wholeState(defaultState(this.settings.get()), this.store.readState('state', {}));
+    // Switched off in the middle of sleeping, resting or growing: she isn't doing that any more, so she's awake (or still
+    // paused, if he paused her). Her day's moments are kept until a sleep finishes, so nothing is lost.
+    if (this.state.status !== 'awake' && this.state.status !== 'paused') { this.state.status = this.state.pausedByHim ? 'paused' : 'awake'; this.state.statusDetail = this.state.pausedByHim ? 'paused by you' : 'thinking'; }
     this.pending = []; // candidates pushing for attention
     this.ticking = false;
     this.timer = null;
@@ -102,7 +122,7 @@ class Mind extends EventEmitter {
     this.now = o.now || (() => Date.now());
     this.state.uncensored = this.settings.get().uncensored !== false;
     // 0.5: new only when she has never had a state file (an unreadable one is not a new Ithil).
-    this.isNew = !fs.existsSync(this.store.p('state.json')) && !fs.existsSync(this.store.p('state.json.bak'));
+    this.isNew = !this.hadState;
     this.growth = new Growth(this, o.growthOpts);
     this.brain.onExchange = (system, user, r) => this.logExchange(system, user, r);
     if (this.isNew) this.birth();
@@ -150,8 +170,30 @@ class Mind extends EventEmitter {
     this.state.statusDetail = detail || '';
     this.emit('update');
   }
-  pauseByUser() { this.setStatus('paused', 'paused by you'); this.moment('He paused my mind.', 'self'); this.save(); }
-  resumeByUser() { this.setStatus('awake', 'thinking'); this.moment('He resumed my mind.', 'self'); this.save(); }
+  // He paused her, or not: what she goes back to after sleeping, resting or growing.
+  wake() { this.setStatus(this.state.pausedByHim ? 'paused' : 'awake', this.state.pausedByHim ? 'paused by you' : 'thinking'); }
+  // Is he playing (and does he want her out of the way then)?
+  async playing() {
+    if (!this.body || !this.body.gaming || this.settings.get().unloadWhenGaming === false) return { gaming: false, apps: [] };
+    this.body.selfBusy = (this.brain.busy || 0) > 0;
+    try { return await this.body.gaming(); } catch (_) { return { gaming: false, apps: [] }; }
+  }
+  // Long work of her own (sleeping) waits here while he plays or while she's paused, with her brain off the GPU.
+  async whenClear() {
+    const was = this.state.statusDetail;
+    let waited = false;
+    for (;;) {
+      const g = this.state.pausedByHim ? { gaming: false } : await this.playing();
+      if (!this.state.pausedByHim && !g.gaming) break;
+      if (!waited) { waited = true; await this.brain.unload(); }
+      if (!this.state.pausedByHim && this.state.statusDetail !== 'waiting while you play') this.setStatus('sleeping', 'waiting while you play');
+      await this.wait(15000);
+    }
+    if (waited) this.setStatus('sleeping', was === 'paused by you' ? 'sorting the day' : was);
+  }
+  wait(ms) { return new Promise((r) => setTimeout(r, ms)); }
+  pauseByUser() { this.state.pausedByHim = true; this.setStatus('paused', 'paused by you'); this.moment('He paused my mind.', 'self'); this.save(); }
+  resumeByUser() { this.state.pausedByHim = false; if (this.sleepRun) this.setStatus('sleeping', 'sorting the day'); else this.wake(); this.moment('He resumed my mind.', 'self'); this.save(); }
 
   moment(text, cat, extra) {
     const m = Object.assign({ id: newId('mom'), at: this.now(), text: String(text).slice(0, 400), cat: cat || 'self' }, extra || {});
@@ -195,14 +237,15 @@ class Mind extends EventEmitter {
         await this.body.sense();
         this.feelBody(this.body.state);
       }
-      if (this.body && s.unloadWhenGaming) {
-        const g = await this.body.gaming();
+      if (this.state.status === 'resting' && (!this.body || s.unloadWhenGaming === false)) this.wake();   // he turned resting off
+      if (this.body && s.unloadWhenGaming !== false) {
+        const g = await this.playing();
         if (g.gaming && this.state.status !== 'resting') {
           this.setStatus('resting', 'resting while the GPU is busy');
           this.moment('The GPU got busy with something else (' + (g.apps.join(', ') || 'a game') + '). I stepped back to rest.', 'body');
           await this.brain.unload();
         } else if (!g.gaming && this.state.status === 'resting') {
-          this.setStatus('awake', 'thinking');
+          this.wake();
           this.moment('The GPU is free again. I’m back.', 'body');
         }
       }
@@ -238,7 +281,7 @@ class Mind extends EventEmitter {
   }
 
   detectGap(now) {
-    const gap = now - (this.state.lastBeat || now);
+    const gap = this.settings.get().senses.time === false ? 0 : now - (this.state.lastBeat || now);
     if (gap > 10 * 60 * 1000) {
       const hours = gap / 3600000;
       const g = { id: newId('gap'), from: this.state.lastBeat, to: now, hours: Math.round(hours * 10) / 10, planned: !!this.state.plannedOff };
@@ -291,7 +334,7 @@ class Mind extends EventEmitter {
 
   gatherCandidates(now) {
     const hour = new Date(now).getHours(), min = new Date(now).getMinutes();
-    if ((hour === 5 && min >= 40) || (hour === 6 && min <= 15)) this.push('It’s almost 6am, he’s finishing work', 45, 'talk', 'Time sense');
+    if (this.settings.get().senses.time !== false) if ((hour === 5 && min >= 40) || (hour === 6 && min <= 15)) this.push('It’s almost 6am, he’s finishing work', 45, 'talk', 'Time sense');
     const task = this.activeTask();
     if (task) this.push(task.title, 60, 'task', 'She is in the middle of it');
     if (this.state.currentFree) this.push(this.state.currentFree.activity, 50, 'free', 'Her own free time');
@@ -324,6 +367,7 @@ class Mind extends EventEmitter {
     const mins = d.getHours() * 60 + d.getMinutes();
     const target = h * 60 + m;
     if (this.state.lastSleepDate === dayKey(now)) return false;
+    if (this._sleepAgainAt && now < this._sleepAgainAt) return false;   // last try found no brain: again in half an hour
     // Don't sleep in her first hour of life.
     if (now - this.state.born < 3600000) return false;
     return mins >= target && mins < target + 180 && now >= this.state.talkingUntil;
@@ -335,7 +379,7 @@ class Mind extends EventEmitter {
     const s = this.state;
     const recentThoughts = this.store.thoughts.last(6).map((t) => '- ' + t.text).join('\n');
     const lessons = this.memory.lessons().slice(-5).map((m) => '- ' + m.text).join('\n');
-    return [P.identity(Object.assign({ uncensored: this.settings.get().uncensored }, s)), P.timeLine(this.now()), P.moodLine(s), P.bodyLine(this.body && this.body.state),
+    return [P.identity(Object.assign({ uncensored: this.settings.get().uncensored }, s)), this.settings.get().senses.time === false ? '' : P.timeLine(this.now()), P.moodLine(s), this.settings.get().senses.hardware === false ? '' : P.bodyLine(this.body && this.body.state),
       'In your attention spotlight: ' + (s.spotlight ? s.spotlight.label : 'nothing'),
       'Waiting at the edge of attention: ' + (s.waiting.map((w) => w.label).join('; ') || 'nothing'),
       'Your recent thoughts:\n' + (recentThoughts || '(none)'),
@@ -504,6 +548,7 @@ class Mind extends EventEmitter {
     } else if (p.type === 'message') {
       this.store.chat.add({ id: newId('msg'), at: this.now(), role: 'ithil', text: String(p.text).slice(0, 1000), unprompted: true });
       if (this.journal) this.journal.ithilSaid(String(p.text).slice(0, 1000));
+      this.said(String(p.text).slice(0, 1000));
       decision.result = 'Messaged him.';
       this.notify(this.state.name, p.text);
     } else if (p.type === 'free_time') {
@@ -599,7 +644,7 @@ class Mind extends EventEmitter {
       return;
     }
     if (this.state.activeTaskId) return;
-    if (this.state.freeTime.usedMinutes >= (s.freeTimeMinutes || 120)) return;
+    if (this.state.freeTime.usedMinutes >= (s.freeTimeMinutes == null ? 120 : s.freeTimeMinutes)) return;
     const quiet = this.isQuiet();
     if (!force && !(quiet && (this.state.drives.boredom > 45 || Math.random() < 0.02))) return;
     let r;
@@ -657,6 +702,8 @@ class Mind extends EventEmitter {
     const max = this.settings.get().messagesFirstPerDay;
     return !this.inQuietHours() && this.messagesFirstToday() < (max == null ? 1 : Number(max));
   }
+  // Her words, for whoever shows them outside the app (Hearth's Cooler Screen: src/main/says.js). Never an error line.
+  said(text) { if (this.hooks.said) { try { this.hooks.said(text, this.now()); } catch (_) {} } }
   notify(title, body) { if (this.hooks.notify && !this.inQuietHours()) this.hooks.notify(title, body); }
   isQuiet() {
     const b = this.body && this.body.state;
@@ -692,16 +739,28 @@ class Mind extends EventEmitter {
     const now = this.now();
     this.state.talkingUntil = now + 10 * 60000;
     const from = opts && opts.from ? String(opts.from).slice(0, 60) : null;
-    const userMsg = this.store.chat.add({ id: newId('msg'), at: now, role: 'you', from, text: String(text).slice(0, 4000), voice: !!(opts && opts.voice) });
-    if (this.journal) this.journal.ownerSaid(userMsg.text, from);
-    this.moment((from ? from + ' said: ' : 'He said: ') + text, 'talk');
+    // Try again on a message she couldn't answer: his words are already there, only her error goes.
+    let userMsg = null;
+    if (opts && opts.retry) {
+      const i = this.store.chat.items.findIndex((m) => m.id === opts.retry && m.error);
+      if (i > 0) userMsg = this.store.chat.items.slice(0, i).reverse().find((m) => m.role === 'you') || null;
+      if (!userMsg) return null;
+      text = userMsg.text;
+      this.store.chat.remove(opts.retry);
+      this.store.chat.save();
+    } else {
+      userMsg = this.store.chat.add({ id: newId('msg'), at: now, role: 'you', from, text: String(text).slice(0, 4000), voice: !!(opts && opts.voice) });
+      if (this.journal) this.journal.ownerSaid(userMsg.text, from);
+      this.moment((from ? from + ' said: ' : 'He said: ') + text, 'talk');
+    }
     this.push('Talking with him', 85, 'talk', 'He is talking to her');
     this.attend(now);
     this.emit('update');
     const related = await this.memory.search(text, 5);
-    const lastIthil = (this.store.chat.items.slice(0, -1).reverse().find((m) => m.role === 'ithil') || {}).text || '';
+    const lastIthil = (this.store.chat.items.slice(0, -1).reverse().find((m) => m.role === 'ithil' && !m.error) || {}).text || '';
     if (this.live) this.live.beforeTalk(text, { related, pending: this.pending.slice().sort((a, b) => b.push - a.push), lastIthil });
-    const history = this.store.chat.last(16).map((m) => (m.role === 'you' ? (m.from ? m.from + ' (from his AI Command Center): ' : 'Him: ') : 'You: ') + m.text).join('\n');
+    // Only what was really said: not the gate's notes and not her "I can't reach my brain" lines.
+    const history = this.store.chat.last(24).filter((m) => (m.role === 'you' || m.role === 'ithil') && !m.error).slice(-16).map((m) => (m.role === 'you' ? (m.from ? m.from + ' (from his AI Command Center): ' : 'Him: ') : 'You: ') + m.text).join('\n');
     const tell = this.store.tasks.items.find((t) => t.status === 'next' && t.kind === 'tell');
     const untold = tell ? this.store.tasks.items.filter((t) => (tell.related || []).includes(t.id)).map((t) => '- ' + t.title + ': ' + (t.status === 'done' ? 'done. ' : 'didn’t work. ') + (t.summary || '')).join('\n') : '';
     let r;
@@ -718,7 +777,7 @@ class Mind extends EventEmitter {
       );
     } catch (e) {
       if (this.live) this.live.afterTalk({ ok: false });
-      const msg = this.store.chat.add({ id: newId('msg'), at: this.now(), role: 'ithil', text: 'I can’t reach my brain right now (' + (this.settings.get().brainEngine === 'ollama' ? 'Ollama isn’t answering' : 'neither Colibri nor Ollama is answering') + '). Is it running?', thinking: '', error: true });
+      const msg = this.store.chat.add({ id: newId('msg'), at: this.now(), role: 'ithil', text: 'I can’t reach my brain right now (' + (this.settings.get().brainEngine === 'ollama' ? 'Ollama isn’t answering' : 'neither Colibri nor Ollama is answering') + '). Your message is kept.', thinking: '', error: true });
       this.emit('update');
       return msg;
     }
@@ -733,6 +792,7 @@ class Mind extends EventEmitter {
     if (r.pushed_back && r.pushed_back.ask) this.store.pushbacks.add({ id: newId('pb'), at: this.now(), ask: r.pushed_back.ask, why: r.pushed_back.why || '' });
     const msg = this.store.chat.add({ id: newId('msg'), at: this.now(), role: 'ithil', text: String(r.reply || '...'), thinking: r.thinking || '', usedMemories, saving });
     const evId = this.journal ? this.journal.ithilSaid(msg.text) : null;
+    if (r.reply) this.said(msg.text);
     // 0.6: where her claims came from (confidence tags), her mood and, when it's low, her energy.
     if (this.live) {
       const tags = this.live.afterTalk({ ok: true, replyEventId: evId, related });
@@ -748,6 +808,7 @@ class Mind extends EventEmitter {
     this.moment('I said: ' + (r.reply || ''), 'talk');
     if (r.task && r.task.goal && !this.state.activeTaskId) await this.startTask({ goal: r.task.goal, by: 'you' });
     this.save();
+    if (this.state.status === 'resting') this.brain.unload();   // he's playing: off the GPU again as soon as she has answered
     this.emit('update');
     return msg;
   }
@@ -787,9 +848,12 @@ class Mind extends EventEmitter {
     return accept ? sug : null;
   }
 
-  async sleep() {
+  // One sleep at a time: pressing Sleep now twice is still one night.
+  sleep() {
+    if (this.sleepRun) return this.sleepRun;
     const { sleep } = require('./sleep');
-    return sleep(this);
+    this.sleepRun = sleep(this).finally(() => { this.sleepRun = null; });
+    return this.sleepRun;
   }
 
   async backup() {
@@ -798,4 +862,4 @@ class Mind extends EventEmitter {
   }
 }
 
-module.exports = { Mind, VOICES, ATTN, DRIVE_KEYS, TRAIT_KEYS, dayKey, clamp, defaultState };
+module.exports = { Mind, wholeState, VOICES, ATTN, DRIVE_KEYS, TRAIT_KEYS, dayKey, clamp, defaultState };

@@ -105,7 +105,7 @@ function snapshot(mind, extra) {
     : 'Nothing logged yet today.';
   const task = mind.activeTask();
   const background = [
-    { label: 'Watching body temperature', state: mind.body && mind.body.state && mind.body.state.gpuTemp != null ? Math.round(mind.body.state.gpuTemp) + '°C' + (mind.body.state.hot ? ' · hot' : ' · steady') : 'steady' },
+    { label: 'Watching body temperature', state: st.senses.hardware === false ? 'off' : !(mind.body && mind.body.state) || mind.body.state.gpuRead === false ? 'no reading' : mind.body.state.gpuTemp != null ? Math.round(mind.body.state.gpuTemp) + '°C' + (mind.body.state.hot ? ' · hot' : ' · steady') : 'no reading' },
     { label: 'Sorting today’s moments for sleep', state: store.moments.items.length + ' so far' },
     { label: task ? 'Task: ' + task.title : 'Task runner', state: task ? 'running' : 'idle' },
     { label: 'Listening for your voice', state: st.senses.hearing ? (x.listening ? 'listening' : 'idle') : 'off' },
@@ -132,7 +132,7 @@ function snapshot(mind, extra) {
     { key: 'hardware', name: 'Hardware feelings', what: 'Temperature, load and memory as feelings' },
     { key: 'time', name: 'Time sense', what: 'Knows the time, how long she was asleep or off' },
     { key: 'hearing', name: 'Hearing', what: 'Microphone, only when you press talk' },
-    { key: 'sight', name: 'Sight', what: 'Screenshots of her own window or a webcam' },
+    { key: 'sight', name: 'Sight', what: 'Looks at a picture of her own window once an hour' },
     { key: 'presence', name: 'Presence', what: 'Notices when you’re at the PC' },
     { key: 'body', name: 'Seeing her body', what: 'Looks at her own 3D or Live2D body on screen' }
   ].map((x2) => Object.assign(x2, { on: !!st.senses[x2.key], state: st.senses[x2.key] ? 'On' : 'Off' }));
@@ -189,7 +189,7 @@ function snapshot(mind, extra) {
     aliveDays: days,
     aliveLabel: 'Alive for ' + days + (days === 1 ? ' day' : ' days'),
     autonomy: 'Autonomy: ' + s.autonomy,
-    brain: { model: mind.growth ? mind.growth.activeModel() : st.chatModel, generation: mind.growth ? mind.growth.active().gen : s.brain.generation, ok: x.brainOk !== false },
+    brain: { model: mind.growth ? mind.growth.activeModel() : st.chatModel, generation: mind.growth ? mind.growth.active().gen : s.brain.generation, ok: x.brainOk !== false, checked: x.brainOk != null },
     growth: mind.growth ? mind.growth.view() : null,
     commandCenter: x.link && x.link.connected ? 'connected' : 'not connected',
     current: s.current,
@@ -222,6 +222,7 @@ function snapshot(mind, extra) {
     memories: {
       total: store.memories.items.length, lessonsCount: mind.memory.lessons().length,
       lastSleep: lastSleep ? { range: clock(lastSleep.at) + '–' + clock(lastSleep.end || lastSleep.at), summary: lastSleep.summary || 'A quiet night.', reviewed: lastSleep.reviewed, kept: lastSleep.kept, lessons: lastSleep.lessons, selfChanges: lastSleep.selfChanges } : null,
+      problem: s.sleepProblem || null, backupProblem: s.backupProblem || null,
       lessons, about
     },
 
@@ -239,7 +240,7 @@ function snapshot(mind, extra) {
       can: CAN, never: NEVER, folders: mind.rules.folders
     },
 
-    avatar: { settings: av, expression: expr, talking: now < s.talkingUntil, intent: s.body && (s.body.until > now || now - (s.body.gestureAt || 0) < 15000) ? s.body : null, bodyLog: (s.bodyLog || []).slice(0, 3), bodySeen: s.bodySeen, faces, portrait: exprFile(expr) || fileUrl(store, path.join(avDir, 'calm.png')), blink: fileUrl(store, path.join(avDir, 'blink.png')), talking: fileUrl(store, path.join(avDir, 'talking.png')), suggestion: s.lookSuggestion, opinion: s.lookOpinion || null, drawing: !!x.drawing, comfyOk: x.comfyOk !== false },
+    avatar: { settings: av, expression: expr, talking: now < s.talkingUntil, intent: s.body && (s.body.until > now || now - (s.body.gestureAt || 0) < 15000) ? s.body : null, bodyLog: (s.bodyLog || []).slice(0, 3), bodySeen: s.bodySeen, faces, portrait: exprFile(expr) || fileUrl(store, path.join(avDir, 'calm.png')), blink: fileUrl(store, path.join(avDir, 'blink.png')), talkingImg: fileUrl(store, path.join(avDir, 'talking.png')), suggestion: s.lookSuggestion, opinion: s.lookOpinion || null, drawing: !!x.drawing, comfyOk: x.comfyOk !== false },
 
     settings: st
   };

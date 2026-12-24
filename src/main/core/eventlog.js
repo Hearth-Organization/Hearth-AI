@@ -125,8 +125,13 @@ class EventLog {
     return row ? toEvent(row) : null;
   }
 
+  // The log only ever grows, so what was read is kept and only new rows are read again (her screens ask for all of it
+  // every few seconds, and her whole life is in here). A purge, the one change to an old row, starts over.
   all() {
-    return this.db.prepare('SELECT * FROM events ORDER BY id').all().map(toEvent);
+    if (!this._read) { this._read = []; this._more = this.db.prepare('SELECT * FROM events WHERE id > ? ORDER BY id'); }
+    const last = this._read.length ? this._read[this._read.length - 1].id : 0;
+    for (const row of this._more.all(last)) this._read.push(toEvent(row));
+    return this._read.slice();
   }
 
   // ---- convenience writers -------------------------------------------------
@@ -182,6 +187,7 @@ class EventLog {
         "SELECT id FROM events WHERE kind = 'memory.correct' AND ref_id = ? AND purged = 0").all(eventId))
         ids.push(Number(r.id));
     }
+    this._read = null;
     const wipe = this.db.prepare('UPDATE events SET body = NULL, purged = 1 WHERE id = ?');
     this.db.exec('BEGIN IMMEDIATE');
     try {

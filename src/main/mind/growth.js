@@ -114,8 +114,9 @@ class Growth {
       this.setStatus('ready', 100, 'Ready to grow');
       return { ok: true };
     } catch (e) {
-      this.setStatus('error', null, String(e.message || e));
-      return { ok: false, reason: String(e.message || e) };
+      const why = require('../plain').plain(e, 'A download she needs');
+      this.setStatus('error', null, why);
+      return { ok: false, reason: why };
     } finally { this.running = false; }
   }
 
@@ -126,8 +127,12 @@ class Growth {
       for (const f of fs.readdirSync(dir)) {
         if (!f.endsWith('.jsonl')) continue;
         const full = path.join(dir, f);
-        if (fs.statSync(full).mtimeMs < t) continue;
-        n += fs.readFileSync(full, 'utf8').split('\n').filter(Boolean).length;
+        const st = fs.statSync(full);
+        if (st.mtimeMs < t) continue;
+        // Counted once per change: these files grow to 20 MB and this is asked for every few seconds.
+        const c = this._counts || (this._counts = {}), was = c[f];
+        if (!was || was.size !== st.size || was.at !== st.mtimeMs) c[f] = { size: st.size, at: st.mtimeMs, n: fs.readFileSync(full, 'utf8').split('\n').filter(Boolean).length };
+        n += c[f].n;
       }
     } catch (_) {}
     return n;
@@ -254,7 +259,7 @@ class Growth {
 
   async ollamaCreate(model, from, adapterFile) {
     if (this.o.ollamaCreate) return this.o.ollamaCreate(model, from, adapterFile);
-    const url = (this.settings.get().ollamaUrl || 'http://127.0.0.1:11434').replace(/\/$/, '');
+    const url = String(this.mind.brain.url || this.settings.get().ollamaUrl || 'http://127.0.0.1:11434').replace(/\/$/, '');   // the Ollama she thinks with
     const buf = fs.readFileSync(adapterFile);
     const digest = 'sha256:' + crypto.createHash('sha256').update(buf).digest('hex');
     const up = await fetch(url + '/api/blobs/' + digest, { method: 'POST', body: buf });
