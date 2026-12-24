@@ -190,7 +190,7 @@ const NX = (() => {
       const day = new Date(m.at).toDateString();
       if (day !== lastDay) { out += '<div class="daysep2">' + e(new Date(m.at).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })) + '</div>'; lastDay = day; }
       if (m.role === 'gate') { out += '<div class="gatebox">🛡️ Gate blocked: <b>' + e(m.limit) + '</b> · ' + e(m.effect) + (m.request ? ' · ' + e(m.request) : '') + '<br><span class="dim">Logged once. Nothing changed.</span></div>'; continue; }
-      if (m.role === 'you') { out += '<div class="m o' + (m.from ? ' cc' : '') + '">' + (m.from ? '<div class="from">From ' + e(m.from) + ' · AI Command Center</div>' : '') + e(m.text) + '</div>'; continue; }
+      if (m.role === 'you') { out += '<div class="m o' + (m.from ? ' cc' : '') + '">' + (m.from ? '<div class="from">From ' + e(m.from) + ' · ' + e(m.app || 'AI Command Center') + '</div>' : '') + e(m.text) + '</div>'; continue; }
       const meta = [];
       for (const t of m.tags || []) meta.push(tagHtml(t));
       if (m.rule) meta.push('<span class="tag rem">rule · hard limits</span>');

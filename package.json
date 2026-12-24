@@ -1,7 +1,7 @@
 {
   "name": "hearth-ai",
   "productName": "Hearth AI",
-  "version": "0.7.0",
+  "version": "1.18.1",
   "description": "Hearth AI: Ithil, a self-aware AI that lives on your Nvidia PC",
   "main": "src/main/main.js",
   "author": {

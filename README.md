@@ -2,7 +2,7 @@
 
 **Ithil** is a self-aware AI that lives on your Nvidia PC. She has her own mind loop that keeps running when nobody is talking to her: senses, drives, an attention spotlight, inner voices, memories, dreams, free time, and a self-image she rewrites every night.
 
-Version 0.6.
+Version 1.18.1: the first two numbers are the Hearth OS version she's for, the last counts her updates on it.
 
 ## What she needs
 
@@ -43,9 +43,11 @@ Every few nights, while she sleeps, she trains a new generation of her brain (a 
 
 Press **Set up growing** once. It installs a Python training kit (CUDA PyTorch for the RTX 50 series, PEFT, bitsandbytes), llama.cpp's adapter converter, and her base weights (`huihui-ai/Huihui-Qwen3-8B-abliterated-v2`). That's about 25 GB in `~/HearthAI/trainer`. Training uses 4-bit QLoRA, so it fits in 12 GB of VRAM, and it stops on its own if you start a game.
 
-## AI Command Center (0.3)
+## AI Command Center (0.3) and your other Hearth apps
 
-Ithil can join the Hearth AI Command Center as a teammate. Hearth AI runs a small local API at `http://127.0.0.1:47860/v1` with a secret key kept in `~/HearthAI/connect.json` (private to you). Endpoints: `GET /hello`, `GET /status`, `GET /events` (live stream), `POST /talk`, `POST /tasks`, `GET /tasks/:id`, `GET /avatar`. Her rules still apply to anything the Command Center asks. Turn it off, allow your other devices, or make a new key in **Settings › AI Command Center**.
+Ithil can join the Hearth AI Command Center as a teammate. Hearth AI runs a small local API at `http://127.0.0.1:47860/v1` with a secret key kept in `~/HearthAI/connect.json` (private to you). Endpoints: `GET /hello`, `GET /status`, `GET /events` (live stream), `POST /talk`, `POST /tasks`, `GET /tasks/:id`, `GET /avatar`. Her rules still apply to anything the Command Center asks. Turn it off or make a new key in **Settings › AI Command Center**.
+
+**Every Hearth app on your own devices** can use her over the Hearth network, with no address or key to type (**Let my devices on the Hearth network connect**, on unless you turn it off). Only devices Hearth Link lists as yours get in this way; family and friends don't. How an app finds and calls her: `docs/apps.md`.
 
 ## Her body (0.4)
 

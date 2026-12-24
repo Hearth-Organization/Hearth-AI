@@ -101,3 +101,14 @@ test('every failure is said in plain words, with the right next try', async () =
   await none.up.check();
   assert.equal(none.last().state, 'none');
 });
+
+// Dec 24, 2026: her numbers now follow Hearth OS's (MAJOR.SMALL.N), so 0.7.0 goes to 1.18.1.
+test('a PC on 0.7.0 or 0.6 is offered 1.18.1, and the numbers after it go in order', () => {
+  assert.ok(u.newer('v1.18.1', '0.7.0') && !u.newer('0.7.0', '1.18.1'));
+  const list = [rel('v0.7.0'), rel('v1.18.1'), rel('v0.6.0')];
+  assert.equal(u.pickRelease(list, '0.7.0').tag_name, 'v1.18.1');
+  assert.equal(u.pickRelease(list, '0.6.0').tag_name, 'v1.18.1');
+  assert.equal(u.pickRelease(list, '1.18.1'), null);
+  assert.equal(u.pickRelease([rel('v1.18.9'), rel('v1.18.10'), rel('v1.18.2')], '1.18.1').tag_name, 'v1.18.10');
+  assert.ok(u.newer('1.19.1', '1.18.10'));
+});

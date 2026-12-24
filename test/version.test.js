@@ -10,3 +10,9 @@ test('the shown version comes from package.json', () => {
   assert.match(main, /const VERSION = require\('\.\.\/\.\.\/package\.json'\)\.version/);
   assert.doesNotMatch(main, /const VERSION = '\d/);
 });
+
+test('the lock file and the README name the same version', () => {
+  const root = path.join(__dirname, '..'), v = require('../package.json').version, lock = require('../package-lock.json');
+  assert.deepEqual([lock.version, lock.packages[''].version], [v, v]);
+  assert.ok(fs.readFileSync(path.join(root, 'README.md'), 'utf8').includes('\nVersion ' + v + ':'));
+});

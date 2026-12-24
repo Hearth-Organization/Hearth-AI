@@ -2,7 +2,12 @@
 
 The owner picks every version number; items here wait for his.
 
-## Next (waiting for the owner's version number)
+## 1.18.1 (the owner's number, Dec 24, 2026; not released yet)
+
+- [x] Every Hearth app on his own devices can use her with no key, not only the Command Center (the owner, Dec 24, 2026:
+  "yes every app can reach her thru the hearth network"): `docs/apps.md` says how an app finds and calls her. Only
+  devices Hearth Link lists as his; never family or friends. A web page open on one of his devices can't use it. Her
+  rules and gate are the same whoever asks. (needs testing on a device)
 
 - [x] The Hearth network instead of Tailscale, and everything connects by itself (the owner, Dec 11, 2026: "Everthing
   that uses tail scale needs to be replace with hearth network, Ithil ai command center ect, all need to just auto
@@ -17,15 +22,15 @@ The owner picks every version number; items here wait for his.
     state from Hearth Link. `/v1/hello` says `keyless: true` to such a device. Your saved settings are never changed.
   - No Hearth Link or no Tailscale never makes her fail: she says what's missing and uses this PC.
   - Fixed: her Command Center door (`Link.start`) reached for a request that wasn't there and couldn't open.
-  - Waiting: the owner's OK that his listed devices get in without the key by default (it's on; the switch turns it off).
-  - Waiting: the Hearth AI Command Center (`electron/ithil.cjs`) finding her over the Hearth network with no host or
-    key (keep the two in step, rule 6).
+  - His listed devices get in without the key by default: the owner said yes on Dec 24, 2026 (the switch turns it off).
+  - The Hearth AI Command Center's half (`electron/ithil.cjs`, finding her with no host or key) is on its branch
+    `hearth/find-ithil` (keep the two in step, rule 6).
 
 - [x] The .deb only, no AppImage (the owner: he only uses the .deb), with updates inside the app: checked against the
   release's SHA256SUMS.txt and installed with his password. CI installs the real .deb and updates it with the app's own
   updater. (needs testing on a device)
-- [ ] Before the next release: the Hearth Store's entry for Hearth AI (hearth-os, `store` branch) still asks for the
-  AppImage and has to change to the .deb.
+- [ ] Before this release: the Hearth Store's entry for Hearth AI (hearth-os, `store` branch) still asks for the
+  AppImage and has to change to the .deb (hearth-os branch `hearth/store-deb-apps` teaches the Store to install one).
 - [x] What she says shows on Hearth's Cooler Screen (`$XDG_RUNTIME_DIR/hearth/ithil-says.json`) (needs testing on a device)
 - [x] The whole app against the quality red flags 7 to 13 (Dec 24, 2026), each fix with a test in `test/quality.test.js`,
   `test/files.test.js` or CI's look at every screen (needs testing on a device):
