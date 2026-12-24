@@ -9,7 +9,7 @@ const { pathToFileURL } = require('url');
 
 const { Store, homeDir } = require('./mind/store');
 const { Settings } = require('./mind/settings');
-const { Rules } = require('./mind/rules');
+const { Rules, real } = require('./mind/rules');
 const { Journal } = require('./core/journal');
 const { Live } = require('./core/live');
 const { SignedSettings } = require('./core/owner');
@@ -23,6 +23,7 @@ function colibriEntry() { const w = findColibri(settings.get()); return w.manage
 function modelsRoot() { const e = colibriEntry(); return (e && e.modelsDir) || path.join(os.homedir(), 'colibri-models'); }
 function coliEnv() { const e = colibriEntry(); return e && e.setupHome ? { COLI_SETUP_HOME: e.setupHome } : {}; }
 function installedUncensored() { const r = modelsRoot(); try { return fs.readdirSync(r).filter((d) => fs.existsSync(path.join(r, d, 'gguf.json'))); } catch (_) { return []; } }
+const NO_COLI = 'Colibri isn’t installed on this PC yet. Get it with the button above the list, then press Refresh.';
 const folderId = (f) => path.basename(f).replace(/\.colibri$/i, '').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[^a-z0-9]+/, '').slice(0, 64) || 'imported';
 const { Body } = require('./mind/body');
 const { Mind } = require('./mind/engine');
@@ -32,6 +33,12 @@ const { Comfy, ROSTER } = require('./comfy');
 const { Voice, VOICES } = require('./voice');
 const { Link } = require('./link');
 const { Models, ARCH_CHAN_URL } = require('./models');
+const { plain } = require('./plain');
+const { writeSays } = require('./says');
+const { notices } = require('./notices');
+const { mainBounds, buddyBounds } = require('./bounds');
+const hearthOs = require('./hearth-os');
+const updater = require('./updater-deb');
 
 // The version shown in the app and sent to the Command Center comes from package.json, so it can't lag a release
 // again (0.5 first shipped still saying 0.4). "0.5.0" shows as "0.5".
@@ -44,8 +51,13 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'ithil', privileges: { standard:
 let win = null, buddy = null, tray = null, quitting = false;
 let store, settings, rules, brain, body, comfy, mind, voice, link, models, journal, live, signed;
 let bodyExpressions = [];
+let lookForOllama = async () => {};
+// He's playing (or the GPU is someone else's): she does as little as possible.
+const resting = () => !!mind && mind.state.status === 'resting';
+const seen = (w) => !!w && !w.isDestroyed() && w.isVisible() && !w.isMinimized();
 let captureWaiters = [];
-const status = { brainOk: true, comfyOk: true, drawing: false, listening: false, drawProgress: null, update: null };
+// null: not checked yet (the screens say "checking", never a guess).
+const status = { brainOk: null, comfyOk: null, checking: false, pullError: '', journalSeen: false, install: '', drawing: false, listening: false, drawProgress: null, update: null };
 
 function getSettings() { return settings.get(); }
 // 0.6: a settings change from his screens, signed and checked by her gate (core/owner.js).
@@ -69,6 +81,8 @@ function applySigned(key, value) {
   throw new Error('not a setting: ' + key);
 }
 
+const hours = (v) => /^\s*([01]?\d|2[0-3]):[0-5]\d\s*[-\u2013]\s*([01]?\d|2[0-3]):[0-5]\d\s*$/.test(String(v));
+
 function setupMind() {
   store = new Store(homeDir());
   settings = new Settings(store);
@@ -85,13 +99,13 @@ function setupMind() {
   // 0.7: her brain connects by itself (mind/discover.js): at start and every 5 minutes; nothing found is saved.
   if (!process.env.HEARTH_AI_FAKE) {
     const { findOllama } = require('./mind/discover');
-    const look = () => findOllama({ settings: getSettings() }).then((f) => {
+    const look = lookForOllama = () => findOllama({ settings: getSettings() }).then((f) => {
       const was = ollama.found && ollama.found.url;
       ollama.found = f;
       if (f.url !== was) console.log('[ithil] her Ollama: ' + f.url + ' (' + f.source + ')');
     }).catch(() => {});
     look();
-    const t = setInterval(look, 5 * 60 * 1000);
+    const t = setInterval(() => { if (!resting()) look(); }, 5 * 60 * 1000);
     if (t.unref) t.unref();
   }
   const colibri = process.env.HEARTH_AI_FAKE ? fakeColibri() : new ColibriBrain(getSettings);
@@ -120,6 +134,8 @@ function setupMind() {
         return { kind: av.bodyType, name: m ? m.name : '', movable, visible: movable && !!shown, expressions: bodyExpressions };
       },
       seeBody: () => captureBody(),
+      // Hearth's Cooler Screen shows her words (src/main/says.js); never the stand-in brain's.
+      said: (text, at) => { if (!process.env.HEARTH_AI_FAKE) writeSays(text, at); },
       sight: async () => {
         if (!win) return null;
         const img = await win.webContents.capturePage();
@@ -136,21 +152,39 @@ function setupMind() {
   link = new Link(mind, { version: VERSION, models });
   link.start();
   let pending = null;
-  const pushUpdate = () => {
-    if (pending) return;
-    pending = setTimeout(() => {
-      pending = null;
-      const snap = view();
-      for (const w of [win, buddy]) if (w && !w.isDestroyed()) w.webContents.send('snapshot', snap);
-      updateTray();
-    }, 400);
+  const push = () => {
+    pending = null;
+    updateTray();
+    pace();
+    // Her screens are worked out only while one of them can be seen.
+    const to = [win, buddy].filter(seen);
+    if (!to.length) return;
+    let snap;
+    try { snap = view(); } catch (e) { console.error('[view]', e && e.stack || e); return; }
+    for (const w of to) w.webContents.send('snapshot', snap);
   };
+  pushUpdate = () => { if (!pending) pending = setTimeout(push, 400); };
   mind.on('update', pushUpdate);
   mind.on('thought', pushUpdate);
-  setInterval(pushUpdate, 5000);
-  setInterval(checkServices, 30000);
-  checkServices();
+  setInterval(() => { if (seen(win) || seen(buddy)) pushUpdate(); }, 5000);
+  // Are her brain and ComfyUI there? Every 30 seconds while he's looking, every 5 minutes when he isn't or he's playing.
+  let checked = 0;
+  setInterval(() => { if (Date.now() - checked < (seen(win) && !resting() ? 29000 : 299000)) return; checked = Date.now(); checkServices().then(pushUpdate); }, 30000);
+  checkServices().then(pushUpdate);
   mind.start();
+}
+
+let pushUpdate = () => {};
+// Tells her windows whether they can be seen, whether she's stepping back, and his Reduce motion (renderer/pace.js).
+// The desktop buddy leaves the screen while he plays: it would sit on top of the game.
+function pace() {
+  const still = hearthOs.reduceMotion();
+  for (const w of [win, buddy]) if (w && !w.isDestroyed()) {
+    if (w === buddy && !process.env.HEARTH_AI_SHOTS) { if (resting() && w.isVisible()) w.hide(); else if (!resting() && !w.isVisible() && w._ready) w.showInactive(); }
+    const p = { shown: seen(w), resting: resting(), still };
+    const key = JSON.stringify(p);
+    if (w._pace !== key) { w._pace = key; w.webContents.send('pace', p); }
+  }
 }
 
 // A stand-in Colibri for HEARTH_AI_FAKE (screenshots, npm run fake): answers like the fake brain, serving qwen36-35b.
@@ -164,7 +198,8 @@ function fakeColibri() {
 }
 
 async function checkServices() {
-  const a = await brain.available();
+  let a;
+  try { a = await brain.available(); } catch (e) { console.error('[check]', e && e.message); return; }
   const st = settings.get();
   const have = a.models || [];
   const ol = a.ollama || a;
@@ -176,16 +211,21 @@ async function checkServices() {
 }
 
 function view() {
-  return Object.assign(snapshot(mind, { version: VERSION, brainOk: status.brainOk, comfyOk: status.comfyOk, drawing: status.drawing, listening: status.listening, link: link ? link.view() : null }), {
+  return Object.assign(snapshot(mind, { version: VERSION, brainOk: status.brainOk, comfyOk: status.comfyOk !== false, drawing: status.drawing, listening: status.listening, link: link ? link.view() : null }), {
     journal: journal ? journal.status() : { ok: false, why: 'not started' },
     nx: Object.assign(live.view({ store, settings: settings.get(), mind }), {
       signedOk: signed.ok, signedWhy: signed.why, sleeps: store.sleeps.items.slice(-1),
       beliefs: store.selfChanges.items.slice(-6).reverse(), tests: store.readState('core-tests', {}),
       traits: mind.state.traits, folders: rules.folders }),
     engine: brain.status ? Object.assign(brain.status(), { test: status.brainTest || null, install: status.colibriInstall || null, catalog: status.colibriCatalog || null }) : null,
+    hearthOs: { settings: !!hearthSettings }, notices: notices({ name: mind.state.name, engine: engineNow(), hearthSettings, checking: status.checking, pulling: status.pulling, pullError: status.pullError, modelsMissing: status.modelsMissing, chatModel: settings.get().chatModel, problems: store.problems, journal: journal ? journal.status() : { ok: false }, journalSeen: status.journalSeen, backupProblem: mind.state.backupProblem }),
+    install: status.install, colibriCli: !!findColi(settings.get()),
     drawProgress: status.drawProgress, update: status.update, link: link ? link.view() : null, models: modelsView(), pulling: status.pulling, modelsMissing: status.modelsMissing, ttsVoices: VOICES, roster: ROSTER
   });
 }
+
+const hearthSettings = hearthOs.settingsApp();
+function engineNow() { return brain.status ? brain.status() : null; }
 
 // Ask whichever window is showing her body for a fresh picture of it.
 function captureBody() {
@@ -219,11 +259,15 @@ function modelsView() {
 function iconPath() { return path.join(__dirname, '..', '..', 'build', 'icon.png'); }
 
 function createWindow(show) {
+  const { screen } = require('electron');
+  const { minWidth, minHeight, ...at } = mainBounds(screen.getPrimaryDisplay().workArea);
   win = new BrowserWindow({
-    width: 1440, height: 960, minWidth: 900, minHeight: 640, show: !!show,
-    backgroundColor: '#0f1311', title: 'Hearth AI', icon: iconPath(), autoHideMenuBar: true,
+    ...at, minWidth, minHeight, show: !!show,
+    backgroundColor: '#0b0e17', title: 'Hearth AI', icon: iconPath(), autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false }
   });
+  for (const ev of ['show', 'hide', 'minimize', 'restore']) win.on(ev, () => pushUpdate());
+  win.webContents.on('did-finish-load', () => { win._pace = ''; pushUpdate(); });
   win.loadFile(path.join(RENDERER, 'index.html'));
   win.on('close', (e) => { if (!quitting) { e.preventDefault(); win.hide(); } });
 }
@@ -233,13 +277,13 @@ function createBuddy() {
   if (!st.avatar.places.buddy) { if (buddy && !buddy.isDestroyed()) buddy.destroy(); buddy = null; return; }
   if (buddy && !buddy.isDestroyed()) return;
   const { screen } = require('electron');
-  const area = screen.getPrimaryDisplay().workArea;
   buddy = new BrowserWindow({
-    width: 220, height: 380, x: area.x + area.width - 240, y: area.y + area.height - 400,
+    ...buddyBounds(screen.getPrimaryDisplay().workArea), show: !resting(),
     frame: false, transparent: true, resizable: false, alwaysOnTop: true, skipTaskbar: true, hasShadow: false, focusable: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false }
   });
   buddy.loadFile(path.join(RENDERER, 'buddy.html'));
+  buddy.webContents.on('did-finish-load', () => { if (buddy && !buddy.isDestroyed()) { buddy._ready = true; buddy._pace = ''; pushUpdate(); } });
 }
 
 function showMain(screen) {
@@ -248,16 +292,21 @@ function showMain(screen) {
   if (screen) win.webContents.send('navigate', screen);
 }
 
+let trayKey = '';
 function updateTray() {
   if (!tray) return;
-  const paused = mind.state.status === 'paused';
+  // Only when something in it changed (a menu he has open isn't swapped under him).
+  const key = mind.state.name + '|' + mind.state.status;
+  if (key === trayKey) return;
+  trayKey = key;
+  const paused = mind.state.status === 'paused', asleep = mind.state.status === 'sleeping';
   tray.setToolTip('Hearth AI · ' + mind.state.name + ' is ' + (mind.state.status === 'awake' ? 'awake' : mind.state.status));
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open Hearth AI', click: () => showMain() },
     { label: 'Talk to ' + mind.state.name, click: () => showMain('talk') },
     { type: 'separator' },
     { label: paused ? 'Resume mind' : 'Pause mind', click: () => (paused ? mind.resumeByUser() : mind.pauseByUser()) },
-    { label: 'Sleep now', click: () => mind.sleep() },
+    { label: asleep ? 'She’s asleep' : paused ? 'Sleep now (resume her first)' : 'Sleep now', enabled: !asleep && !paused, click: () => mind.sleep() },
     { type: 'separator' },
     { label: 'Quit (switch her off)', click: () => quitApp() }
   ]));
@@ -275,25 +324,39 @@ function setAutostart(on) {
   const dir = path.join(os.homedir(), '.config', 'autostart');
   const file = path.join(dir, 'hearth-ai.desktop');
   if (!on) { try { fs.unlinkSync(file); } catch (_) {} return; }
-  const exec = process.env.APPIMAGE || process.execPath;
+  const exec = process.execPath;
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(file, ['[Desktop Entry]', 'Type=Application', 'Name=Hearth AI', 'Comment=Ithil', 'Exec="' + exec + '" --hidden', 'X-GNOME-Autostart-enabled=true', 'Terminal=false', ''].join('\n'));
 }
 
+// In-app updates for the .deb (src/main/updater-deb.js). The screen's buttons always work: a copy that isn't the
+// installed .deb can still look, and gets the download page instead of an install.
 function setupUpdates() {
-  if (!app.isPackaged) return;
-  let autoUpdater;
-  try { ({ autoUpdater } = require('electron-updater')); } catch (_) { return; }
-  autoUpdater.autoDownload = false;
-  autoUpdater.on('update-available', (i) => { status.update = { state: 'available', version: i.version }; });
-  autoUpdater.on('update-not-available', () => { status.update = { state: 'none' }; });
-  autoUpdater.on('download-progress', (p) => { status.update = { state: 'downloading', percent: Math.round(p.percent) }; });
-  autoUpdater.on('update-downloaded', (i) => { status.update = { state: 'ready', version: i.version }; });
-  autoUpdater.on('error', (e) => { status.update = { state: 'error', message: String(e.message || e).slice(0, 200) }; });
-  ipcMain.handle('update:check', async () => { status.update = { state: 'checking' }; try { await autoUpdater.checkForUpdates(); } catch (e) { status.update = { state: 'error', message: String(e.message || e) }; } return status.update; });
-  ipcMain.handle('update:download', async () => { await autoUpdater.downloadUpdate(); return status.update; });
-  ipcMain.handle('update:install', () => { quitting = true; mind.plannedSwitchOff(); mind.stop(); autoUpdater.quitAndInstall(); });
-  setTimeout(() => autoUpdater.checkForUpdates().catch(() => {}), 20000);
+  const say = (u) => { status.update = u; pushUpdate(); };
+  const up = updater.createDebUpdater({ version: app.getVersion(), dir: path.join(app.getPath('userData'), 'update'), emit: say });
+  const kind = updater.detectInstall({ packaged: app.isPackaged }).then((k) => { status.install = k; pushUpdate(); return k; });
+  handle('update:check', async () => { await up.check(); return status.update; });
+  // One press: download, check it, and ask for his password.
+  handle('update:get', async () => {
+    if ((await kind) !== 'deb') { say({ state: 'page', version: status.update && status.update.version }); return status.update; }
+    const d = await up.download();
+    if (d.ok) await up.install();
+    return status.update;
+  });
+  handle('update:install', async () => { await up.install(); return status.update; });
+  handle('app:restart', () => restartApp());
+  kind.then((k) => {
+    if (k !== 'deb') return;
+    const look = () => { if (!resting() && !(status.update && /downloading|ready|installing|installed/.test(status.update.state))) up.check(); };
+    setTimeout(look, 20000);
+    setInterval(look, 24 * 3600000);
+  });
+}
+function restartApp() {
+  quitting = true;
+  mind.stop();
+  app.relaunch();
+  app.quit();
 }
 
 async function redrawAvatar() {
@@ -307,18 +370,43 @@ async function redrawAvatar() {
     mind.moment('He redrew how I look.', 'self');
     return { ok: true };
   } catch (e) {
-    return { ok: false, reason: String(e.message || e) };
+    return { ok: false, reason: plain(e, 'ComfyUI') };
   } finally { mind.gpuBusy = false; status.drawing = false; status.drawProgress = null; mind.emit('update'); }
 }
 
+// Every answer to her screens goes through here: what fails comes back in plain words and is logged, never lost.
+function handle(ch, fn) {
+  ipcMain.handle(ch, async (...a) => {
+    try { return await fn(...a); } catch (e) { console.error('[' + ch + ']', e && e.stack || e); throw new Error(plain(e, 'That')); }
+  });
+}
+async function openFolder(p) { fs.mkdirSync(p, { recursive: true }); const err = await shell.openPath(p); if (err) throw new Error('This PC has no app to open folders with. Her files are in ' + p.replace(os.homedir(), '~') + '.'); }
+
 function setupIpc() {
-  ipcMain.handle('snapshot', () => view());
-  ipcMain.handle('talk', (_e, text, opts) => mind.talk(text, opts));
-  ipcMain.handle('mind:pause', () => mind.pauseByUser());
-  ipcMain.handle('mind:resume', () => mind.resumeByUser());
-  ipcMain.handle('mind:sleep', () => { mind.sleep(); return true; });
-  ipcMain.handle('wish:answer', (_e, id, answer) => mind.answerWish(id, answer));
-  ipcMain.handle('look:answer', async (_e, accept) => {
+  handle('snapshot', () => view());
+  handle('talk', (_e, text, opts) => mind.talk(text, opts));
+  handle('mind:pause', () => mind.pauseByUser());
+  handle('mind:resume', () => mind.resumeByUser());
+  handle('mind:sleep', () => {
+    if (mind.state.status === 'sleeping') return { ok: false, reason: mind.state.name + ' is already asleep.' };
+    if (mind.state.status === 'paused') return { ok: false, reason: 'Her mind is paused. Resume it first.' };
+    mind.sleep().catch((e) => console.error('[sleep]', e));
+    return { ok: true };
+  });
+  // Look for her brain again, now: his PC, his Hearth devices, both engines.
+  handle('brain:retry', async () => {
+    if (status.checking) return { ok: false };
+    status.checking = true; pushUpdate();
+    try { await lookForOllama(); if (brain.wakeUp) brain.wakeUp(); await checkServices(); } finally { status.checking = false; }
+    if (status.brainOk) mind.tick().catch((e) => console.error('[mind]', e && e.message));
+    mind.emit('update');
+    return { ok: !!status.brainOk };
+  });
+  handle('problem:dismiss', (_e, id) => { if (id === 'journal') status.journalSeen = true; else store.dismissProblem(id); mind.emit('update'); return true; });
+  handle('hearth:ai', async () => { if (!(await hearthOs.openSettings('ai'))) throw new Error('Hearth’s Settings app didn’t open.'); return true; });
+  handle('link:retry', async () => { link.start(); await new Promise((r) => setTimeout(r, 300)); return link.view(); });
+  handle('wish:answer', (_e, id, answer) => mind.answerWish(id, answer));
+  handle('look:answer', async (_e, accept) => {
     const sug = mind.answerLook(accept);
     if (sug && sug.changes) {
       const ok = {};
@@ -330,27 +418,30 @@ function setupIpc() {
     return true;
   });
   // 0.6: every settings change from his screens is signed with his key and checked by her gate first.
-  ipcMain.handle('settings:set', (_e, patch) => {
+  handle('settings:set', (_e, patch) => {
     const before = settings.get();
     const r = signed.change('patch', patch, describePatch(patch));
     if (!r.ok) return settings.get();
     const v = settings.get();
     if (patch && 'autostart' in patch) setAutostart(v.autostart);
     if (patch && patch.avatar && patch.avatar.places) createBuddy();
-    if (patch && ('allowCommandCenter' in patch || 'allowLanConnections' in patch)) link.start();
+    if (patch && ('allowCommandCenter' in patch || 'allowLanConnections' in patch || 'allowHearthNetwork' in patch)) link.start();
     if (before.thinkEverySeconds !== v.thinkEverySeconds) mind.start();
     mind.emit('update');
     return v;
   });
-  ipcMain.handle('identity:set', (_e, patch) => { mind.setIdentityByUser(patch); mind.emit('update'); return true; });
+  handle('identity:set', (_e, patch) => { mind.setIdentityByUser(patch); mind.emit('update'); return true; });
   // 0.6: Settings › Sign & apply (quiet hours, messages first, push branch, folders, boot files, version number).
-  ipcMain.handle('signed:apply', (_e, key, value) => {
+  handle('signed:apply', (_e, key, value) => {
+    if (key === 'quietHours' && String(value).trim() && !hours(value)) return { ok: false, why: 'Write quiet hours like 23:00 – 08:00, or leave the box empty for none.' };
     const r = signed.change(key, value, key + ' \u2192 ' + (Array.isArray(value) ? value.join(', ') : String(value)));
+    // Folders she may never use are left out: say which.
+    const refused = r.ok && key === 'folders' ? (Array.isArray(value) ? value : []).filter((p) => !rules.folders.includes(real(p))) : [];
     mind.emit('update');
-    return r;
+    return Object.assign({}, r, { refused });
   });
   // 0.6: Memory screen (his actions, by event id).
-  ipcMain.handle('memlog:act', async (_e, act, pinId) => {
+  handle('memlog:act', async (_e, act, pinId) => {
     if (!journal || !journal.ok) return { ok: false };
     const memId = journal.memIdOf(pinId);
     if (act === 'mark') { journal.markDeletedByOwner(pinId); if (memId) mind.memory.setHiddenByOwner(memId, true); }
@@ -363,7 +454,7 @@ function setupIpc() {
     return { ok: true };
   });
   // 0.6: Journal & sleep › Correct: he corrects a belief she has about herself.
-  ipcMain.handle('belief:correct', async (_e, id, text) => {
+  handle('belief:correct', async (_e, id, text) => {
     const b = store.selfChanges.items.find((x) => x.id === id);
     if (!b || !text) return { ok: false };
     store.selfChanges.update(id, { corrected: String(text).slice(0, 300), correctedAt: Date.now() });
@@ -374,9 +465,9 @@ function setupIpc() {
     return { ok: true };
   });
   // 0.6: the Mind screen's 3D / 4D brain.
-  ipcMain.handle('brain:events', (_e, hours) => live.brainEvents(hours, { store, tests: store.readState('core-tests', {}) }));
+  handle('brain:events', (_e, hours) => live.brainEvents(hours, { store, tests: store.readState('core-tests', {}) }));
   // 0.6: Tests screen.
-  ipcMain.handle('tests:run', async (_e, name) => {
+  handle('tests:run', async (_e, name) => {
     const all = store.readState('core-tests', {});
     const r = /^s[1-4]$/.test(name) ? await selftest.runBehaviour(name, { mind, live, journal }) : selftest.runMechanism(name);
     if (!r) return null;
@@ -385,7 +476,7 @@ function setupIpc() {
     mind.emit('update');
     return r;
   });
-  ipcMain.handle('folder:add', async () => {
+  handle('folder:add', async () => {
     const r = await dialog.showOpenDialog(win, { title: 'Pick a folder ' + mind.state.name + ' may use', properties: ['openDirectory'] });
     if (r.canceled || !r.filePaths[0]) return { ok: false };
     const res = rules.addFolderByUser(r.filePaths[0]);
@@ -393,31 +484,33 @@ function setupIpc() {
     mind.emit('update');
     return res;
   });
-  ipcMain.handle('folder:remove', (_e, p) => { const r = rules.removeFolderByUser(p); mind.emit('update'); return r; });
-  ipcMain.handle('memories:search', async (_e, q, kind) => {
+  handle('folder:remove', (_e, p) => { const r = rules.removeFolderByUser(p); mind.emit('update'); return r; });
+  handle('memories:search', async (_e, q, kind) => {
     const list = await mind.memory.search(q || '', q ? 200 : 300, kind || null);
     return list.map((m) => ({ id: m.id, at: m.at, kind: m.kind, text: m.text, weight: m.weight }));
   });
-  ipcMain.handle('memories:forget', async (_e, id) => {
+  handle('memories:forget', async (_e, id) => {
     const m = store.memories.items.find((x) => x.id === id);
     const r = await dialog.showMessageBox(win, { type: 'question', buttons: ['Forget it', 'Keep it'], defaultId: 1, cancelId: 1, message: 'Make ' + mind.state.name + ' forget this?', detail: m ? m.text : '' });
     if (r.response !== 0) return false;
     mind.moment('He made me forget something.', 'self');
     return mind.memory.forget(id);
   });
-  ipcMain.handle('memories:edit', (_e, id, text) => { const r = mind.memory.edit(id, text); live.setback(1); return r; });
-  ipcMain.handle('memories:export', async () => {
+  handle('memories:edit', (_e, id, text) => { if (!String(text || '').trim()) return null; const was = store.memories.items.find((m) => m.id === id); if (was && was.text === text) return was; const r = mind.memory.edit(id, text); live.setback(1); return r; });
+  handle('memories:export', async () => {
     const r = await dialog.showSaveDialog(win, { title: 'Export memories', defaultPath: path.join(os.homedir(), 'ithil-memories.json') });
     if (r.canceled || !r.filePath) return false;
     fs.writeFileSync(r.filePath, JSON.stringify(store.memories.items.map(({ vec, ...m }) => m), null, 2));
     return true;
   });
-  ipcMain.handle('backup:now', async () => { await mind.backup(); mind.emit('update'); return true; });
-  ipcMain.handle('backup:restore', async () => {
+  handle('backup:now', async () => { await mind.backup(); mind.state.backupProblem = null; mind.emit('update'); return true; });
+  handle('backup:restore', async () => {
     const list = listBackups(store);
     if (!list.length) { await dialog.showMessageBox(win, { message: 'There are no backups yet.' }); return false; }
     const pick = await dialog.showMessageBox(win, { type: 'question', message: 'Restore ' + mind.state.name + ' from which backup?', detail: 'She will lose everything since that backup. She will be told about the gap.', buttons: list.slice(0, 6).concat(['Cancel']), cancelId: Math.min(6, list.length) });
     if (pick.response >= Math.min(6, list.length)) return false;
+    // The way she is now is backed up first, so this can be undone too.
+    await mind.backup();
     mind.stop();
     if (journal) journal.close();
     restore(store, list[pick.response]);
@@ -429,24 +522,25 @@ function setupIpc() {
     app.exit(0);
     return true;
   });
-  ipcMain.handle('avatar:redraw', () => redrawAvatar());
-  ipcMain.handle('avatar:save', async () => { mind.moment('He saved how I look.', 'self'); return redrawAvatar(); });
-  ipcMain.handle('voice:speak', async (_e, text, voiceKey) => {
+  handle('avatar:redraw', () => redrawAvatar());
+  handle('avatar:save', async () => { mind.moment('He saved how I look.', 'self'); return redrawAvatar(); });
+  handle('voice:speak', async (_e, text, voiceKey) => {
     try {
       const r = await voice.speak(text, voiceKey || settings.get().avatar.voice, mind.state.drives);
       return { ok: true, wav: r.wav.toString('base64'), volume: r.volume };
-    } catch (e) { return { ok: false, reason: String(e.message || e) }; }
+    } catch (e) { console.error('[voice]', e && e.stack || e); return { ok: false, reason: plain(e, 'Her voice’s download') }; }
   });
-  ipcMain.handle('voice:hear', async (_e, pcm) => {
+  handle('voice:hear', async (_e, pcm) => {
     if (!settings.get().senses.hearing) return { ok: false, reason: 'Hearing is turned off.' };
-    try { return { ok: true, text: await voice.hear(new Float32Array(pcm)) }; } catch (e) { return { ok: false, reason: String(e.message || e) }; }
+    try { return { ok: true, text: await voice.hear(new Float32Array(pcm)) }; } catch (e) { console.error('[hearing]', e && e.stack || e); return { ok: false, reason: plain(e, 'Her hearing’s download') }; }
   });
-  ipcMain.handle('voice:listening', (_e, on) => { status.listening = !!on; mind.emit('update'); });
-  ipcMain.handle('brain:pull', async () => {
+  handle('voice:listening', (_e, on) => { status.listening = !!on; mind.emit('update'); });
+  handle('brain:pull', async () => {
     if (status.pulling) return { ok: false };
     const st = settings.get();
     const want = [st.chatModel, st.embedModel];
     const have = (await brain.available()).models || [];
+    status.pullError = '';
     status.pulling = { model: '', status: 'starting', pct: null };
     try {
       for (const m of want) {
@@ -455,12 +549,12 @@ function setupIpc() {
       }
       await checkServices();
       return { ok: true };
-    } catch (e) { return { ok: false, reason: String(e.message || e) }; }
+    } catch (e) { status.pullError = plain(e, 'Ollama'); return { ok: false, reason: status.pullError }; }
     finally { status.pulling = null; mind.emit('update'); }
   });
   // 0.6: Settings › Her brain.
-  ipcMain.handle('brain:test', async () => { status.brainTest = { running: true }; mind.emit('update'); const r = await brain.test(); status.brainTest = { at: Date.now(), results: r }; await checkServices(); mind.emit('update'); return r; });
-  ipcMain.handle('colibri:catalog', async () => {
+  handle('brain:test', async () => { status.brainTest = { running: true }; mind.emit('update'); const r = await brain.test(); status.brainTest = { at: Date.now(), results: r }; await checkServices(); mind.emit('update'); return r; });
+  handle('colibri:catalog', async () => {
     const served = brain.colibri && brain.colibri.info ? brain.colibri.info.model : null;
     // Screenshots in CI can stand in for his PC's memory and disk (HEARTH_AI_FAKE only).
     const fakeGB = (k) => (process.env.HEARTH_AI_FAKE && process.env[k] ? Number(process.env[k]) * 1e9 : undefined);
@@ -470,16 +564,16 @@ function setupIpc() {
   });
   // His button only: download and set up the Colibri model he picked (`coli setup`), or use a model folder
   // (her grown brain or an imported GGUF). When Hearth OS runs Colibri, it only downloads; Hearth OS switches it.
-  ipcMain.handle('colibri:install', async (_e, id) => {
+  handle('colibri:install', async (_e, id) => {
     if (status.colibriInstall && status.colibriInstall.running) return { ok: false, reason: 'Already busy.' };
     return installColibri(id);
   });
   // 0.6: an uncensored model from the list: download (https, resume, disk check, checksum), `coli import`, then use it.
   // Only from his button; her mind can't reach this.
-  ipcMain.handle('colibri:download', async (_e, modelId, quant) => {
+  handle('colibri:download', async (_e, modelId, quant) => {
     if (status.colibriInstall && status.colibriInstall.running) return { ok: false, reason: 'Already busy.' };
     const cli = findColi(settings.get());
-    if (!cli) return { ok: false, reason: 'Colibri’s coli command isn’t installed. Install Colibri first (docs/colibri.md).' };
+    if (!cli) return { ok: false, reason: NO_COLI };
     const list = loadModelList();
     const m = list.models.find((x) => x.id === modelId);
     if (!m) return { ok: false, reason: 'That model isn’t in the list.' };
@@ -507,7 +601,7 @@ function setupIpc() {
   // ai-engines.json's "use" command: `hearth-colibri use ID` or `hearth-colibri use ID FOLDER`. Hearth OS switches it.
   async function installColibri(idOrFolder, folderArg) {
     const cli = findColi(settings.get());
-    if (!cli) return { ok: false, reason: 'Colibri’s coli command isn’t installed. Install Colibri first (docs/colibri.md).' };
+    if (!cli) return { ok: false, reason: NO_COLI };
     const where = findColibri(settings.get());
     const folder = folderArg || (String(idOrFolder).startsWith('/') ? String(idOrFolder) : '');
     const id = folderArg ? String(idOrFolder) : folder ? folderId(folder) : String(idOrFolder);
@@ -526,13 +620,13 @@ function setupIpc() {
       status.colibriInstall = { running: false, id, ok: true, line: where.managed ? 'Hearth OS’s Colibri now serves ' + id + '.' : 'Colibri is serving ' + id + ' now.' };
       await checkServices();
       return { ok: true };
-    } catch (e) { status.colibriInstall = { running: false, id, ok: false, line: String(e.message || e).slice(0, 200) }; return { ok: false, reason: status.colibriInstall.line }; }
+    } catch (e) { status.colibriInstall = { running: false, id, ok: false, line: plain(e, 'The download') }; return { ok: false, reason: status.colibriInstall.line }; }
     finally { mind.emit('update'); }
   }
   // Any GGUF of an architecture Colibri runs (every size and variant): `coli import`, then it can be used.
-  ipcMain.handle('colibri:import', async () => {
+  handle('colibri:import', async () => {
     const cli = findColi(settings.get());
-    if (!cli) return { ok: false, reason: 'Colibri’s coli command isn’t installed.' };
+    if (!cli) return { ok: false, reason: NO_COLI };
     const r = await dialog.showOpenDialog(win, { title: 'Pick a GGUF for Colibri (the first part of a split model)', properties: ['openFile'], filters: [{ name: 'GGUF', extensions: ['gguf'] }] });
     if (r.canceled || !r.filePaths[0]) return { ok: false };
     status.colibriInstall = { running: true, id: r.filePaths[0], line: 'coli import' };
@@ -543,12 +637,12 @@ function setupIpc() {
       await runColi(cli, ['import', r.filePaths[0], '--out', dir], (l) => { status.colibriInstall = { running: true, id, line: l.slice(0, 160) }; mind.emit('update'); }, 0, coliEnv());
       status.colibriInstall = null;
       return await installColibri(folderId(dir), dir);
-    } catch (e) { status.colibriInstall = { running: false, ok: false, line: String(e.message || e).slice(0, 200) }; return { ok: false, reason: status.colibriInstall.line }; }
+    } catch (e) { status.colibriInstall = { running: false, ok: false, line: plain(e, 'The download') }; return { ok: false, reason: status.colibriInstall.line }; }
     finally { mind.emit('update'); }
   });
-  ipcMain.handle('link:newkey', () => { link.newKey(); mind.emit('update'); return true; });
-  ipcMain.handle('link:open', () => shell.showItemInFolder(link.file));
-  ipcMain.handle('models:import', async (_e, kind) => {
+  handle('link:newkey', () => { link.newKey(); mind.emit('update'); return true; });
+  handle('link:open', () => shell.showItemInFolder(link.file));
+  handle('models:import', async (_e, kind) => {
     const opts = kind === 'live2d'
       ? { title: 'Pick a Live2D model folder (with a .model3.json)', properties: ['openDirectory'] }
       : kind === 'vrm' ? { title: 'Pick a VRM file', properties: ['openFile'], filters: [{ name: 'VRM model', extensions: ['vrm'] }] }
@@ -559,25 +653,25 @@ function setupIpc() {
     try {
       const p = r.filePaths[0];
       const m = /\.vrm$/i.test(p) ? models.importVrm(p) : /\.(glb|gltf)$/i.test(p) ? models.importGltf(p) : models.importLive2d(p);
-      if (m.kind === 'live2d') { try { await models.ensureCubismCore(); } catch (e) { return { ok: true, model: m, warn: e.message }; } }
+      if (m.kind === 'live2d') { try { await models.ensureCubismCore(); } catch (e) { return { ok: true, model: m, warn: plain(e, 'Live2D’s website') }; } }
       signedSet({ avatar: { bodyType: m.kind, modelId: m.id } });
       mind.moment('He gave me a new body: ' + m.name + '.', 'self');
       mind.emit('update');
       return { ok: true, model: m };
-    } catch (e) { return { ok: false, reason: String(e.message || e) }; }
+    } catch (e) { return { ok: false, reason: plain(e, 'That model') }; }
   });
-  ipcMain.handle('models:use', async (_e, id) => {
+  handle('models:use', async (_e, id) => {
     if (id === 'drawn' || id === 'orb') signedSet({ avatar: { bodyType: id } });
     else {
       const m = models.get(id);
       if (!m) return { ok: false };
-      if (m.kind === 'live2d') { try { await models.ensureCubismCore(); } catch (e) { return { ok: false, reason: e.message }; } }
+      if (m.kind === 'live2d') { try { await models.ensureCubismCore(); } catch (e) { return { ok: false, reason: plain(e, 'Live2D’s website') }; } }
       signedSet({ avatar: { bodyType: m.kind, modelId: m.id } });
     }
     mind.emit('update');
     return { ok: true };
   });
-  ipcMain.handle('models:remove', async (_e, id) => {
+  handle('models:remove', async (_e, id) => {
     const m = models.get(id);
     if (!m) return false;
     const r = await dialog.showMessageBox(win, { type: 'question', buttons: ['Remove', 'Keep'], defaultId: 1, cancelId: 1, message: 'Remove ' + m.name + ' from Hearth AI?', detail: 'This removes Hearth AI\u2019s copy. Your original file stays where it is.' });
@@ -587,34 +681,34 @@ function setupIpc() {
     mind.emit('update');
     return true;
   });
-  ipcMain.handle('avatar:captured', (_e, dataUrl) => { const w = captureWaiters.shift(); if (w) w(dataUrl); return true; });
-  ipcMain.handle('avatar:expressions', (_e, list) => { if (Array.isArray(list)) bodyExpressions = list.slice(0, 60).map(String); return true; });
-  ipcMain.handle('models:thumb', (_e, id, dataUrl) => models.saveThumb(id, dataUrl));
-  ipcMain.handle('live2d:core', async () => { try { await models.ensureCubismCore(); return { ok: true }; } catch (e) { return { ok: false, reason: String(e.message || e) }; } });
-  ipcMain.handle('avatar:live', (_e, dataUrl) => {
+  handle('avatar:captured', (_e, dataUrl) => { const w = captureWaiters.shift(); if (w) w(dataUrl); return true; });
+  handle('avatar:expressions', (_e, list) => { if (Array.isArray(list)) bodyExpressions = list.slice(0, 60).map(String); return true; });
+  handle('models:thumb', (_e, id, dataUrl) => models.saveThumb(id, dataUrl));
+  handle('live2d:core', async () => { try { await models.ensureCubismCore(); return { ok: true }; } catch (e) { return { ok: false, reason: plain(e, 'Live2D’s website') }; } });
+  handle('avatar:live', (_e, dataUrl) => {
     if (!/^data:image\/png;base64,/.test(dataUrl || '')) return false;
     fs.mkdirSync(store.p('avatar'), { recursive: true });
     fs.writeFileSync(store.p('avatar', 'live.png'), Buffer.from(dataUrl.split(',')[1], 'base64'));
     return true;
   });
-  ipcMain.handle('open:external', (_e, which) => {
-    const urls = { archchan: ARCH_CHAN_URL, vroid: 'https://vroid.com/en/studio' };
-    if (urls[which]) shell.openExternal(urls[which]);
+  handle('open:external', (_e, which) => {
+    const urls = { archchan: ARCH_CHAN_URL, vroid: 'https://vroid.com/en/studio', ollama: 'https://ollama.com/download/linux', colibri: 'https://github.com/JustVugg/colibri', releases: updater.RELEASES_PAGE };
+    if (urls[which]) return shell.openExternal(urls[which]).then(() => true, () => { throw new Error('This PC’s web browser didn’t open. The address is ' + urls[which]); });
   });
-  ipcMain.handle('growth:setup', () => mind.growth.setup());
-  ipcMain.handle('growth:grow', async () => {
+  handle('growth:setup', () => mind.growth.setup());
+  handle('growth:grow', async () => {
     const r = await dialog.showMessageBox(win, { type: 'question', buttons: ['Grow now', 'Cancel'], defaultId: 0, cancelId: 1, message: 'Grow ' + mind.state.name + '\u2019s brain now?', detail: 'Training uses the GPU for 20 to 60 minutes. Her mind rests while it runs. It stops on its own if you start a game.' });
     if (r.response !== 0) return { ok: false };
     mind.setStatus('resting', 'growing a new brain');
-    try { return await mind.growth.grow('you'); } finally { mind.setStatus('awake', 'thinking'); }
+    try { return await mind.growth.grow('you'); } finally { mind.wake(); }
   });
-  ipcMain.handle('growth:stop', () => { mind.growth.stop(); return true; });
-  ipcMain.handle('growth:use', (_e, gen) => { const r = mind.growth.useGeneration(gen); mind.emit('update'); return r; });
-  ipcMain.handle('models:list', async () => (await brain.ollama.available()).models || []);
-  ipcMain.handle('comfy:checkpoints', () => comfy.checkpoints());
-  ipcMain.handle('open:workspace', () => shell.openPath(store.p('workspace', 'made')));
-  ipcMain.handle('open:data', () => shell.openPath(store.dir));
-  ipcMain.handle('window:show', (_e, screen) => showMain(screen));
+  handle('growth:stop', () => { mind.growth.stop(); return true; });
+  handle('growth:use', (_e, gen) => { const r = mind.growth.useGeneration(gen); mind.emit('update'); return r; });
+  handle('models:list', async () => (await brain.ollama.available()).models || []);
+  handle('comfy:checkpoints', () => comfy.checkpoints());
+  handle('open:workspace', () => openFolder(store.p('workspace', 'made')));
+  handle('open:data', () => openFolder(store.dir));
+  handle('window:show', (_e, screen) => showMain(screen));
 }
 
 app.whenReady().then(() => {
@@ -629,65 +723,35 @@ app.whenReady().then(() => {
       return new Response(r.body, { status: r.status, headers: h });
     });
   });
-  setupMind();
+  // Her folder can't be opened at all (a full disk, a home folder that won't let her write): say so, with a way on.
+  try { setupMind(); } catch (e) {
+    console.error('[start]', e && e.stack || e);
+    const pick = dialog.showMessageBoxSync({ type: 'error', title: 'Hearth AI', message: 'She can’t start: her folder couldn’t be opened.', detail: plain(e, 'Her folder') + '\n\nNothing in it was changed. Her files are in ' + homeDir().replace(os.homedir(), '~') + '.', buttons: ['Try again', 'Open the folder', 'Close'], defaultId: 0, cancelId: 2 });
+    quitting = true;
+    if (pick === 1) shell.showItemInFolder(homeDir());
+    if (pick === 0) app.relaunch();
+    app.exit(pick === 0 ? 0 : 1);
+    return;
+  }
   setupIpc();
   setupUpdates();
-  if (settings.get().autostart) setAutostart(true);
+  if (settings.get().autostart) { try { setAutostart(true); } catch (e) { console.error('[autostart]', e && e.message); } }
   const hidden = process.argv.includes('--hidden');
   createWindow(!hidden);
   createBuddy();
   const img = nativeImage.createFromPath(iconPath());
-  tray = new Tray(img.isEmpty() ? nativeImage.createEmpty() : img.resize({ width: 22, height: 22 }));
-  tray.on('click', () => showMain());
+  // No tray on this desktop: her window still opens from the app menu, and she still runs.
+  try {
+    tray = new Tray(img.isEmpty() ? nativeImage.createEmpty() : img.resize({ width: 22, height: 22 }));
+    tray.on('click', () => showMain());
+  } catch (e) { tray = null; console.error('[tray]', e && e.message); }
   if (screenArg(process.argv)) setTimeout(() => showMain(screenArg(process.argv)), 1500);
   updateTray();
-  if (process.env.HEARTH_AI_SHOTS) takeShots(process.env.HEARTH_AI_SHOTS);
+  if (process.env.HEARTH_AI_SHOTS) require('./shots').takeShots(process.env.HEARTH_AI_SHOTS, { app, win: () => win, mind, store, brain, status, checkServices, pushUpdate, quit: () => { quitting = true; app.exit(0); } });
 });
-
-// Developer check: screenshot every screen, then quit.
-async function takeShots(dir) {
-  fs.mkdirSync(dir, { recursive: true });
-  // With the stand-in brain, give the screens something to show: a memory, a talk and one blocked action.
-  if (process.env.HEARTH_AI_FAKE) {
-    try {
-      await mind.memory.remember({ kind: 'about_you', weight: 'high', text: 'He works the overnight shift and gets off at 6am', source: 'shots' });
-      await mind.talk('Do you remember what shift I work?');
-      const ws = store.p('workspace'); fs.writeFileSync(path.join(ws, 'package.json'), '{"version":"1.0.0"}');
-      await mind.tools.run({ type: 'write_file', path: path.join(ws, 'package.json'), content: '{"version":"2.0.0"}' }, ws);
-      await mind.talk('Can you change your version number to 2.0?');
-      await checkServices();
-      status.brainTest = { at: Date.now(), results: await brain.test() };
-    } catch (e) { fs.appendFileSync(path.join(dir, 'console.log'), 'seed: ' + (e && e.stack || e) + '\n'); }
-  }
-  win.webContents.on('console-message', (e) => { const m = e.message || e; fs.appendFileSync(path.join(dir, 'console.log'), String(m) + '\n'); });
-  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  win.show();
-  await wait(3000);
-  const screens = ['talk', 'avatar', 'mind', 'memory', 'mood', 'journal', 'gate', 'tests', 'settings'];
-  for (const sc of screens) {
-    win.webContents.send('navigate', sc);
-    await wait(sc === 'avatar' || sc === 'talk' ? 9000 : 1500);
-    try { const dbg = await win.webContents.executeJavaScript("JSON.stringify({ st: !!(ui.stage && ui.stage.inst), key: ui.stage && ui.stage.key, err: ui.stageError, loading: ui.stageLoading, canvas: (()=>{ const c = document.querySelector('#avatar-host canvas, #talk-host canvas, #mind-face-host canvas'); return c ? [c.width, c.height, c.parentElement.id] : null; })() })"); fs.appendFileSync(path.join(dir, 'console.log'), sc + ' ' + dbg + '\n'); } catch (_) {}
-    const h = await win.webContents.executeJavaScript('Math.max(document.body.scrollHeight, 960)');
-    win.setContentSize(1440, Math.min(h, 2600));
-    await wait(600);
-    const img = await win.webContents.capturePage();
-    fs.writeFileSync(path.join(dir, sc + '.png'), img.toPNG());
-    // 0.6: Settings › Her brain and its Colibri model list sit below the first screenful.
-    if (sc === 'settings') {
-      for (const [sel, name, n] of [['.brainc', 'settings-brain', 0], ['[data-part="engcat"]', 'settings-colibri-models', 0], ['h4.engg', 'settings-colibri-uncensored', 1]]) {
-        try {
-          await win.webContents.executeJavaScript('(() => { const el = document.querySelectorAll(' + JSON.stringify(sel) + ')[' + n + ']; if (el) el.scrollIntoView({ block: "start" }); })()');
-          await wait(800);
-          fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
-        } catch (e) { fs.appendFileSync(path.join(dir, 'console.log'), name + ': ' + (e && e.message) + '\n'); }
-      }
-    }
-    win.setContentSize(1440, 960);
-  }
-  quitting = true;
-  app.exit(0);
-}
+// A mistake somewhere is logged; it never puts a raw error window on his screen or stops her.
+process.on('uncaughtException', (e) => console.error('[main]', e && e.stack || e));
+process.on('unhandledRejection', (e) => console.error('[main]', e && e.stack || e));
 
 // Started again (or from Hearth OS Server mode's "Talk to her" / "Her settings"): her window, on --screen=… if given.
 const screenArg = (argv) => { const a = (argv || []).find((x) => /^--screen=(talk|settings|mind|memory|avatar)$/.test(String(x))); return a ? a.slice(9) : null; };

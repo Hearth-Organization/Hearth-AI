@@ -207,8 +207,9 @@ class VrmStage extends Base {
   setPose(p) { this.o.pose = p; }
   loop() {
     if (this.destroyed) return;
-    const minFrame = this.o.smooth ? 0 : 1 / 30;
-    this.raf = requestAnimationFrame(() => this.loop());
+    // At her shared pace (renderer/pace.js): still while he plays or with Reduce motion, nothing while she can't be seen.
+    if (!this.pace) { this.pace = window.NxPace.loop(() => this.loop()); this.container.addEventListener('pointermove', (this._poke = () => this.pace && this.pace.poke())); return; }
+    const minFrame = this.o.smooth || window.NxPace.still() ? 0 : 1 / 30;
     const now = performance.now();
     const dt = (now - this.lastT) / 1000;
     this.lastT = now;
@@ -298,7 +299,8 @@ class VrmStage extends Base {
   snapshot() { try { return this.renderer.domElement.toDataURL('image/png'); } catch (_) { return null; } }
   destroy() {
     this.destroyed = true;
-    cancelAnimationFrame(this.raf);
+    if (this.pace) this.pace.stop();
+    if (this._poke) this.container.removeEventListener('pointermove', this._poke);
     if (this.ro) this.ro.disconnect();
     if (this.vrm) VRMUtils.deepDispose(this.vrm.scene);
     if (this.plain) VRMUtils.deepDispose(this.plain);
@@ -351,6 +353,15 @@ class Live2dStage extends Base {
     this.ro = new ResizeObserver(() => this.layout());
     this.ro.observe(c);
     this.app.ticker.add((d) => { this.t += d / 60; });
+    const pace = () => {
+      const P = window.NxPace;
+      if (!P.seen() || P.still()) { this.app.ticker.stop(); if (P.seen()) this.app.renderer.render(this.app.stage); } else this.app.ticker.start();
+      this.app.ticker.maxFPS = document.hasFocus() ? 0 : 30;
+    };
+    this.unwatch = window.NxPace.watch(pace);
+    window.addEventListener('focus', pace); window.addEventListener('blur', pace);
+    this.unfocus = () => { window.removeEventListener('focus', pace); window.removeEventListener('blur', pace); };
+    pace();
     this.onReady(this);
   }
   setCamera(which) { this.o.camera = which || 'full'; this.zoom = 1; this.layout(); }
@@ -402,6 +413,8 @@ class Live2dStage extends Base {
   snapshot() { try { this.app.renderer.render(this.app.stage); return this.app.view.toDataURL('image/png'); } catch (_) { return null; } }
   destroy() {
     this.destroyed = true;
+    if (this.unwatch) this.unwatch();
+    if (this.unfocus) this.unfocus();
     if (this.ro) this.ro.disconnect();
     if (this._pm) this.container.removeEventListener('pointermove', this._pm);
     if (this._wh) this.container.removeEventListener('wheel', this._wh);

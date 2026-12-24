@@ -124,7 +124,7 @@ R.forEach((r,i)=>{
     const cv = q('.bv-c'), ctx = cv.getContext('2d');
     const partsEl = q('.bv-parts');
     R.forEach((r, i) => {
-      const d = document.createElement('div'); d.className = 'bv-part';
+      const d = document.createElement('button'); d.type = 'button'; d.className = 'bv-part';
       d.innerHTML = '<span class="bv-dot" style="background:' + r.hex + '"></span><span class="bv-pn" title="' + esc(r.ana) + '">' + esc(r.name) + '</span><span class="bv-bar"><i style="background:' + r.hex + '"></i></span>';
       d.onclick = () => select(v.sel === i ? -1 : i);
       partsEl.appendChild(d);
@@ -166,7 +166,8 @@ R.forEach((r,i)=>{
 
     // ---- her events → parts of the brain, on the timeline ----
     async function load() {
-      const d = await opts.events(v.hours);
+      let d = null;
+      try { d = await opts.events(v.hours); } catch (_) { return; }   // the next look, in 3 seconds, tries again
       if (!d || cur !== v) return;
       v.from = d.from; v.to = d.to; v.tests = d.tests || {}; v.nowNeeds = d.needs || null;
       const tp = (ms) => (ms - v.from) / Math.max(1, v.to - v.from) * TOTAL;
@@ -175,6 +176,7 @@ R.forEach((r,i)=>{
       v.sleeps = (d.sleeps || []).map((s) => ({ a: tp(s.from), b: tp(s.to) }));
       drawStrip();
       if (v.sel >= 0) select(v.sel);
+      if (v.pace) v.pace.poke();
     }
     v.load = load;
     function sleepiness(t) { for (const s of v.sleeps) { const b = Math.max(s.b, s.a + 0.8); if (t >= s.a - 0.5 && t <= b + 1) return Math.min(1, (t - s.a + 0.5) / 1, (b + 1 - t) / 1); } return 0; }
@@ -234,7 +236,7 @@ R.forEach((r,i)=>{
     const fmt = (ms) => { const d = new Date(ms); return (v.hours > 24 || v.hours === 0) && v.to - v.from > 864e5 ? d.toLocaleDateString('en-US', { weekday: 'short' }) + ' ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); };
 
     function frame(now) {
-      if (cur !== v || !document.body.contains(cv)) { ro.disconnect(); return; }
+      if (cur !== v || !document.body.contains(cv)) { ro.disconnect(); if (v.pace) v.pace.stop(); return; }
       const dt = Math.min(0.05, (now - (frame.last || now)) / 1000); frame.last = now;
       const nowMs = Date.now();
       if (v.playing) { v.T += dt * v.speed; if (v.T > TOTAL) v.T = 0; }
@@ -313,7 +315,6 @@ R.forEach((r,i)=>{
         const list = (v.sel >= 0 ? shown.filter((e) => e.reg === v.sel) : shown).slice(-14).reverse();
         q('.bv-feed').innerHTML = list.map((e) => '<li class="' + (e.block ? 'block' : '') + '"><span class="t">' + fmt(e.ms) + '</span><span><span class="bv-dot" style="display:inline-block;width:7px;height:7px;background:' + R[e.reg].hex + ';margin-right:5px"></span>' + esc(e.text) + '</span></li>').join('') || '<li><span></span><span class="dim">Nothing yet… Talk to her and watch.</span></li>';
       }
-      requestAnimationFrame(frame);
     }
     function drawStrip() {
       const s = q('.bv-strip'), r = s.getBoundingClientRect(), d = window.devicePixelRatio || 1;
@@ -327,8 +328,10 @@ R.forEach((r,i)=>{
     }
     resize();
     load();
-    v.timer = setInterval(() => { if (cur !== v || !document.body.contains(cv)) { clearInterval(v.timer); return; } if (v.live) load(); }, 3000);
-    requestAnimationFrame(frame);
+    v.timer = setInterval(() => { if (cur !== v || !document.body.contains(cv)) { clearInterval(v.timer); return; } if (v.live && NxPace.seen() && !NxPace.still()) load(); }, 3000);
+    v.pace = NxPace.loop(frame);
+    // Holding still (he's playing, or Reduce motion): drawn again when he does something here.
+    for (const ev of ['pointermove', 'click', 'input', 'change', 'wheel']) host.addEventListener(ev, () => v.pace.poke());
     return v;
   }
   return { mount, R };

@@ -27,6 +27,7 @@ const DEFAULTS = {
   notifyBeforeSwitchOff: false,
   allowCommandCenter: true,
   allowLanConnections: false,
+  allowHearthNetwork: true,  // Dec 11, 2026: his devices on the Hearth network connect by themselves, no key
   growWhileSleeping: true,
   growEveryDays: 3,
   hfToken: '',
@@ -62,12 +63,28 @@ const DEFAULTS = {
   }
 };
 
+const isMap = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 function merge(base, over) {
   const out = Array.isArray(base) ? base.slice() : Object.assign({}, base);
-  for (const k of Object.keys(over || {})) {
+  for (const k of Object.keys(isMap(over) ? over : {})) {
+    // A group of settings (senses, avatar, places) can't be replaced by something that isn't one.
+    if (isMap(base[k]) && !isMap(over[k])) continue;
     if (over[k] && typeof over[k] === 'object' && !Array.isArray(over[k]) && base[k] && typeof base[k] === 'object') out[k] = merge(base[k], over[k]);
     else out[k] = over[k];
   }
+  return out;
+}
+
+// Numbers he typed stay inside what works (an emptied box keeps what was there).
+const LIMITS = { thinkEverySeconds: [10, 600], growEveryDays: [1, 60], freeTimeMinutes: [0, 720], messagesFirstPerDay: [0, 5], gpuBusyPercent: [10, 100] };
+function tidy(patch) {
+  const out = Object.assign({}, patch);
+  for (const k of Object.keys(LIMITS)) {
+    if (!(k in out)) continue;
+    const n = out[k] === '' || out[k] == null ? NaN : Number(out[k]);
+    if (Number.isFinite(n)) out[k] = Math.max(LIMITS[k][0], Math.min(LIMITS[k][1], Math.round(n))); else delete out[k];
+  }
+  if ('sleepTime' in out && !/^([01]?\d|2[0-3]):[0-5]\d$/.test(String(out.sleepTime))) delete out.sleepTime;
   return out;
 }
 
@@ -81,10 +98,12 @@ class Settings {
   get() { return this.value; }
   // Only called from the user's UI.
   setByUser(patch) {
+    patch = tidy(patch);
     this.value = merge(this.value, patch || {});
-    this.store.writeState('settings', this.value);
+    // Twice: the second time brings the spare copy (.bak) up to this change too, so a damaged file never costs him one.
+    this.saved = this.store.writeState('settings', this.value) && this.store.writeState('settings', this.value);
     return this.value;
   }
 }
 
-module.exports = { Settings, DEFAULTS, merge };
+module.exports = { Settings, DEFAULTS, merge, tidy };

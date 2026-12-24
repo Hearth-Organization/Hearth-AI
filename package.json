@@ -19,12 +19,11 @@
     "start": "electron .",
     "fake": "HEARTH_AI_FAKE=1 electron .",
     "test": "node --test test/*.test.js",
-    "dist": "npm run bundle && electron-builder --linux AppImage deb --publish never",
+    "dist": "npm run bundle && electron-builder --linux deb --publish never",
     "bundle": "esbuild src/stage/stage.js --bundle --format=iife --global-name=AvatarStage --minify --outfile=src/renderer/vendor/stage.js"
   },
   "dependencies": {
     "@huggingface/transformers": "^3.8.1",
-    "electron-updater": "^6.8.3",
     "kokoro-js": "^1.2.1"
   },
   "devDependencies": {
@@ -54,24 +53,17 @@
       "!node_modules/onnxruntime-node/bin/napi-v3/linux/arm64/**",
       "!node_modules/onnxruntime-node/bin/napi-v3/linux/x64/libonnxruntime_providers_cuda.so",
       "!node_modules/onnxruntime-node/bin/napi-v3/linux/x64/libonnxruntime_providers_tensorrt.so",
-      "!src/stage/**"
+      "!src/stage/**",
+      "!src/main/trainer/__pycache__/**"
     ],
     "asarUnpack": [
       "node_modules/onnxruntime-node/**",
       "node_modules/sharp/**",
       "node_modules/@img/**"
     ],
-    "publish": [
-      {
-        "provider": "github",
-        "owner": "Dragongamer9",
-        "repo": "hearth-ai",
-        "releaseType": "draft"
-      }
-    ],
+    "publish": null,
     "linux": {
       "target": [
-        "AppImage",
         "deb"
       ],
       "category": "Utility",

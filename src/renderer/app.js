@@ -19,7 +19,8 @@ function meter(d, cls) {
 function toast(msg) {
   const t = document.createElement('div');
   t.className = 'toast'; t.textContent = msg; document.body.appendChild(t);
-  setTimeout(() => t.remove(), 4000);
+  t.setAttribute('role', 'status');
+  setTimeout(() => t.remove(), Math.max(4000, String(msg).length * 70));   // long enough to read
 }
 function faceCrop(s) { return s.avatar.settings.framing === 'portrait' ? 'background-size:150% auto;background-position:center 12%' : 'background-size:330% auto;background-position:center 5%'; }
 function orbStyle(s, size) {
@@ -41,11 +42,10 @@ const shells = {
     </div>
     <div class="btns">
       <button type="button" class="btn primary" data-act="go" data-to="talk" data-part="talkbtn"></button>
-      <button type="button" class="btn" data-act="sleep">Sleep now</button>
+      <span data-part="sleepbtn"></span>
       <button type="button" class="btn warn" data-act="pause" data-part="pausebtn"></button>
     </div>
   </div>
-  <div data-part="brainwarn"></div>
   <section class="card big" aria-label="Current thought" style="gap:10px">
     <div class="label">Thinking right now</div>
     <p class="quote" data-part="thought"></p>
@@ -304,12 +304,13 @@ const shells = {
   </section>
   <section class="card" aria-label="App"><h2>App</h2>
     <div class="set-row"><div class="l"><span>Start when you log in</span><span>She lives in the tray</span></div><input type="checkbox" data-set="autostart" style="width:22px;height:22px;accent-color:var(--sage)"></div>
-    <div class="set-row"><div class="l"><span>Version</span><span data-part="version"></span></div><div class="btns"><span class="muted14" data-part="updstate"></span><button type="button" class="btn sm" data-act="checkupdate">Check for updates</button><button type="button" class="btn sm primary" data-act="installupdate" hidden>Restart and update</button></div></div>
+    <div class="set-row"><div class="l"><span>Version</span><span data-part="version"></span></div><div class="btns"><span class="muted14" data-part="updstate"></span><span data-part="updbtn"></span></div></div>
     <div class="set-row"><div class="l"><span>Her files</span><span>Memories, dreams, backups and training data</span></div><button type="button" class="btn sm" data-act="opendata">Open folder</button></div>
   </section>
   <section class="card" aria-label="AI Command Center"><div class="rowc" style="gap:12px"><h2>AI Command Center</h2><span class="muted14" data-part="linkstate"></span></div>
     <div class="set-row"><div class="l"><span>Let the Command Center connect</span><span>Her team lead can talk to her and hand her tasks. Her rules still apply.</span></div><input type="checkbox" data-set="allowCommandCenter" style="width:22px;height:22px;accent-color:var(--sage)"></div>
-    <div class="set-row"><div class="l"><span>Allow connections from my other devices</span><span>Off means only this PC can reach her</span></div><input type="checkbox" data-set="allowLanConnections" style="width:22px;height:22px;accent-color:var(--sage)"></div>
+    <div class="set-row"><div class="l"><span>Let my devices on the Hearth network connect</span><span data-part="hearthnet"></span></div><input type="checkbox" data-set="allowHearthNetwork" style="width:22px;height:22px;accent-color:var(--sage)"></div>
+    <div class="set-row"><div class="l"><span>Allow connections from my home network</span><span>With the key below. Off means only this PC and your Hearth network devices can reach her</span></div><input type="checkbox" data-set="allowLanConnections" style="width:22px;height:22px;accent-color:var(--sage)"></div>
     <div class="set-row"><div class="l"><span>Connection key</span><span data-part="linkfile"></span></div><div class="btns"><button type="button" class="btn sm" data-act="linkfile">Show key file</button><button type="button" class="btn sm warn" data-act="linkkey">Make a new key</button></div></div>
   </section>
 </main>`
@@ -322,13 +323,8 @@ const parts = {
     name: (s) => esc(s.name),
     chips: (s) => '<span class="chip live">' + esc(s.statusChip) + '</span><span class="chip">' + esc(s.aliveLabel) + '</span><span class="chip">' + esc(s.autonomy) + '</span>',
     talkbtn: (s) => 'Talk to ' + esc(s.name),
+    sleepbtn: (s) => { const why = s.status === 'sleeping' ? s.name + ' is already asleep' : s.status === 'paused' ? 'Resume her mind first' : s.status === 'resting' ? 'She’s stepping back while the GPU is busy' : ''; return '<button type="button" class="btn" data-act="sleep"' + (why ? ' disabled title="' + esc(why) + '"' : '') + '>Sleep now</button>'; },
     pausebtn: (s) => (s.status === 'paused' ? 'Resume mind' : 'Pause mind'),
-    brainwarn: (s) => {
-      if (s.pulling) return '<div class="banner">Downloading her brain: ' + esc(s.pulling.model) + ' · ' + esc(s.pulling.status) + (s.pulling.pct != null ? ' ' + s.pulling.pct + '%' : '') + '</div>';
-      if (s.modelsMissing && s.modelsMissing.length) return '<div class="banner rowc" style="gap:12px"><span>Her brain isn’t downloaded yet (' + esc(s.modelsMissing.join(', ')) + '). It’s about 5 GB.</span><button type="button" class="btn sm primary" data-act="pullbrain">Download her brain</button></div>';
-      if (!s.brain.ok) return '<div class="banner">Her brain isn’t reachable. Make sure ' + (s.settings.brainEngine === 'ollama' ? 'Ollama is running at ' + esc(s.settings.ollamaUrl) : 'Colibri (' + esc((s.engine && s.engine.colibri && s.engine.colibri.url) || 'http://127.0.0.1:8000/v1') + ') or Ollama (' + esc(s.settings.ollamaUrl) + ') is running') + '.</div>';
-      return '';
-    },
     thought: (s) => '“' + esc(s.current.thought) + '”',
     moodline: (s) => 'Mood: ' + esc(s.current.mood || '—') + (s.current.wants ? ' · Wants to: ' + esc(s.current.wants) : ''),
     drives: (s) => s.drives.map((d) => meter(d)).join(''),
@@ -370,8 +366,8 @@ const parts = {
   avatar: {
     warn: (s) => {
       const t = s.avatar.settings.bodyType;
-      if (t === 'drawn' && !s.avatar.comfyOk) return '<div class="banner">ComfyUI isn’t reachable at ' + esc(s.settings.comfyUrl) + '. Start it to draw her.</div>';
-      if (ui.stageError) return '<div class="banner">' + esc(ui.stageError) + '</div>';
+      if (t === 'drawn' && !s.avatar.comfyOk) return '<div class="banner">ComfyUI isn’t running at ' + esc(s.settings.comfyUrl) + ', so she can’t be drawn right now. She keeps the look she has. <button type="button" class="btn sm" data-act="brainretry">Try again</button> <button type="button" class="btn sm" data-act="go" data-to="settings" data-anchor="dream-settings">Its address</button></div>';
+      if (ui.stageError) return '<div class="banner">' + esc(ui.stageError) + ' <button type="button" class="btn sm" data-act="stageretry">Try again</button></div>';
       return '';
     },
     bodytypes: (s) => [['vrm', '3D body (VRM)'], ['live2d', 'Live2D (anime)'], ['drawn', 'Drawn (ComfyUI)'], ['orb', 'Moon orb']].map(([k, l]) => '<button type="button" class="bt" aria-pressed="' + (s.avatar.settings.bodyType === k) + '" data-act="bodytype" data-v="' + k + '">' + l + '</button>').join(''),
@@ -381,7 +377,7 @@ const parts = {
       const t = s.avatar.settings.bodyType, av = s.avatar;
       if (t === 'orb') return '<div class="orb big-orb breathing" aria-hidden="true" style="margin:auto"></div>';
       if (t === 'drawn') {
-        if (av.portrait) return '<img id="portrait-img" class="breathing" alt="" src="' + esc(av.portrait) + '">' + (av.blink ? '<img id="blink-img" alt="" src="' + esc(av.blink) + '" style="opacity:0">' : '') + (av.talking ? '<img id="talk-img" alt="" src="' + esc(av.talking) + '" style="opacity:0">' : '');
+        if (av.portrait) return '<img id="portrait-img" class="breathing" alt="" src="' + esc(av.portrait) + '">' + (av.blink ? '<img id="blink-img" alt="" src="' + esc(av.blink) + '" style="opacity:0">' : '') + (av.talkingImg ? '<img id="talk-img" alt="" src="' + esc(av.talkingImg) + '" style="opacity:0">' : '');
         return '<div class="ghost" aria-hidden="true" style="margin:auto auto 40px"></div>';
       }
       if (!s.models || !s.models.current) return '<div class="view-empty"><div style="font-size:16px;font-weight:600">No ' + (t === 'live2d' ? 'Live2D' : '3D') + ' body yet</div><div class="muted14">' + (t === 'live2d' ? 'Add a Live2D folder on the right.' : 'Make her in VRoid Studio, or add any .vrm on the right.') + '</div></div>';
@@ -414,7 +410,7 @@ const parts = {
       const av = s.avatar.settings;
       const bg = { Moonlit: 'linear-gradient(180deg,#3a4660,#1a2233)', Scholar: 'linear-gradient(180deg,#4a3e2e,#221c15)', Ranger: 'linear-gradient(180deg,#2e4a36,#15221a)', Tinkerer: 'linear-gradient(180deg,#4a2e3e,#22151c)' };
       const sw = { hair: guessColor(av.hair), eyes: guessColor(av.eyes), outfit: guessColor(av.outfit), nightOutfit: guessColor(av.nightOutfit === 'Same as day' ? av.outfit : av.nightOutfit), accent: av.accent === 'Hearth sage' ? '#9cc9a5' : guessColor(av.accent) };
-      return '<section class="card" aria-label="Her drawn look" style="gap:16px"><div class="rowc"><h2>Her drawn look</h2><button type="button" class="btn sm" data-act="redraw">' + (s.avatar.drawing ? 'Drawing… ' + (s.drawProgress ? (s.drawProgress.i + 1) + '/' + s.drawProgress.n : '') : 'Redraw her') + '</button></div>' +
+      return '<section class="card" aria-label="Her drawn look" style="gap:16px"><div class="rowc"><h2>Her drawn look</h2><button type="button" class="btn sm" data-act="redraw"' + (s.avatar.drawing ? ' disabled title="She’s being drawn"' : s.avatar.comfyOk ? '' : ' disabled title="ComfyUI isn’t running"') + '>' + (s.avatar.drawing ? 'Drawing… ' + (s.drawProgress ? (s.drawProgress.i + 1) + '/' + s.drawProgress.n : '') : 'Redraw her') + '</button></div>' +
         '<div class="btns" style="gap:8px" role="group" aria-label="Drawing style">' + ['Anime', 'Semi-real', '3D'].map((x) => '<button type="button" class="pill" aria-pressed="' + (av.style === x) + '" data-act="style" data-v="' + x + '">' + x + '</button>').join('') + '</div>' +
         '<div class="btns" style="gap:8px" role="group" aria-label="How much of her to draw">' + [['full', 'Full body'], ['portrait', 'Head & shoulders']].map(([k, l]) => '<button type="button" class="pill" aria-pressed="' + ((av.framing || 'full') === k) + '" data-act="framing" data-v="' + k + '">' + l + '</button>').join('') + '</div>' +
         '<div class="roster">' + Object.keys(s.roster).map((n) => '<button type="button" aria-label="Pick ' + n + '" aria-pressed="' + (av.roster === n) + '" data-act="roster" data-v="' + n + '"><span class="pic" aria-hidden="true" style="background:' + bg[n] + '"></span>' + n + '</button>').join('') + '</div>' +
@@ -443,7 +439,7 @@ const parts = {
       return '<p class="p">' + (a.opinion ? '“' + esc(a.opinion) + '”' : 'She hasn’t said anything about her look yet. She thinks about it while she sleeps.') + '</p>';
     },
     voices: (s) => Object.keys(s.ttsVoices).map((k) => { const v = s.ttsVoices[k], on = s.avatar.settings.voice === k;
-      return '<div class="voice-opt' + (on ? ' on' : '') + '" data-act="pickvoice" data-v="' + k + '"><button type="button" class="play" aria-label="Play ' + esc(v.name) + ' sample" data-act="sample" data-v="' + k + '">' + ICON_PLAY + '</button><div style="display:flex;flex-direction:column;gap:2px;min-width:0"><span style="font-size:15px;font-weight:600">' + esc(v.name) + '</span><span class="muted">' + esc(v.what) + '</span></div><span style="margin-left:auto;font-size:13px;color:var(--sage-l)">' + (on ? 'Picked' : '') + '</span></div>'; }).join(''),
+      return '<div class="voice-opt' + (on ? ' on' : '') + '"><button type="button" class="play" aria-label="Play ' + esc(v.name) + ' sample" data-act="sample" data-v="' + k + '">' + ICON_PLAY + '</button><div style="display:flex;flex-direction:column;gap:2px;min-width:0"><span style="font-size:15px;font-weight:600">' + esc(v.name) + '</span><span class="muted">' + esc(v.what) + '</span></div><span style="margin-left:auto;font-size:13px;color:var(--sage-l)">' + (on ? 'Picked' : '<button type="button" class="btn sm" data-act="pickvoice" data-v="' + k + '">Pick</button>') + '</span></div>'; }).join(''),
     places: (s) => { const cc = s.link && s.link.connected;
       return [['talk', 'Talk screen', 'Her body next to your chat'], ['buddy', 'Desktop buddy', 'Her full ' + (s.avatar.settings.bodyType === 'vrm' ? '3D ' : '') + 'body standing on your Hearth OS desktop'], ['mind', 'Mind screen', 'Her face at the top'], ['commandCenter', 'AI Command Center', cc ? 'Connected · her face shows on your team' : 'When you connect it later']].map(([k, n, w]) =>
       '<label class="tog"><span class="t"><span class="n">' + esc(n) + '</span><span class="w">' + esc(w) + '</span></span><input type="checkbox" data-place="' + k + '"' + (s.avatar.settings.places[k] || (k === 'commandCenter' && cc) ? ' checked' : '') + (k === 'commandCenter' && !cc ? ' disabled' : '') + '></label>').join(''); }
@@ -500,7 +496,7 @@ const parts = {
     pushbacks: (s) => s.free.pushbacks.length ? s.free.pushbacks.map((p) => '<div style="display:flex;flex-direction:column;gap:4px;padding:10px 0;border-top:1px solid var(--line2)"><span style="font-size:14px;font-weight:600">' + esc(p.ask) + '</span><span style="font-size:14px;color:var(--text2);line-height:1.5">' + esc(p.why) + '</span></div>').join('') : '<div class="empty">She hasn’t needed to push back yet.</div>'
   },
   memories: {
-    count: (s) => s.memories.total.toLocaleString('en-US') + (s.memories.total === 1 ? ' memory · ' : ' memories · ') + s.memories.lessonsCount + (s.memories.lessonsCount === 1 ? ' lesson' : ' lessons') + ' · stored only on your Nvidia PC',
+    count: (s) => s.memories.total.toLocaleString('en-US') + (s.memories.total === 1 ? ' memory · ' : ' memories · ') + s.memories.lessonsCount + (s.memories.lessonsCount === 1 ? ' lesson' : ' lessons') + ' · stored only on this PC',
     sleep: (s) => {
       const l = s.memories.lastSleep;
       if (!l) return '<div style="flex:1 1 320px;display:flex;flex-direction:column;gap:10px"><div class="label">Last night’s sleep</div><p class="quote m">She hasn’t slept yet. Bedtime is ' + esc(s.settings.sleepTime) + '.</p></div>';
@@ -542,7 +538,9 @@ const parts = {
   },
   settings: {
     gen: (s) => esc(s.brain.generation),
-    linkstate: (s) => (!s.link ? '' : !s.link.enabled ? 'Off' : s.link.connected ? 'Connected \u00b7 ' + esc(s.link.client || '') : 'Waiting for it on port ' + s.link.port),
+    linkstate: (s) => (!s.link ? '' : !s.link.enabled ? 'Off' : s.link.connected ? 'Connected \u00b7 ' + esc(s.link.client || '') : s.link.error ? esc(s.link.error) + '. <button type="button" class="btn sm" data-act="linkretry">Try again</button>' : s.link.open ? 'Waiting for it on port ' + s.link.port : 'Opening her door…'),
+    // The Hearth network as it is right now (Hearth Link asked every minute), never a saved guess.
+    hearthnet: (s) => { const h = s.link && s.link.hearth; if (!h) return ''; if (!h.allowed) return 'Off: your other devices need the key'; if (!h.on) return esc(h.missing || 'The Hearth network is off on this PC') + '. She connects by herself once it\'s on'; return 'They connect by themselves, no key needed \u00b7 ' + esc(h.host || h.address) + (h.devices ? ' \u00b7 ' + h.devices + ' of your devices' : ''); },
     linkfile: (s) => (s.link ? esc(s.link.keyFile.replace(/^\/home\/[^/]+/, '~')) + ' \u00b7 the Command Center reads it from there' : ''),
     lineagenote: (s) => (s.growth ? esc(s.growth.nextNote) : ''),
     growstatus: (s) => {
@@ -567,7 +565,19 @@ const parts = {
         (x.status === 'kept' ? '<button type="button" class="btn sm" data-act="usegen" data-v="' + x.gen + '">Switch her to this one</button>' : '') + '</div>').join('') + '</div>';
     },
     version: (s) => 'Hearth AI ' + esc(s.version),
-    updstate: (s) => { const u = s.update; if (!u) return ''; return u.state === 'available' ? 'Update ' + esc(u.version) + ' is available' : u.state === 'downloading' ? 'Downloading ' + u.percent + '%' : u.state === 'ready' ? 'Update ' + esc(u.version) + ' is ready' : u.state === 'none' ? 'You’re up to date' : u.state === 'checking' ? 'Checking…' : u.state === 'error' ? 'Couldn’t check: ' + esc(u.message) : ''; }
+    updstate: (s) => { const u = s.update; if (!u) return ''; const v = esc(u.version || '');
+      return { available: 'Version ' + v + ' is out', downloading: 'Downloading ' + v + ' · ' + (u.percent || 0) + '%', ready: 'Version ' + v + ' is downloaded and checked', installing: 'Installing. Your PC asks for your password', installed: 'Version ' + v + ' is installed. It starts the next time she does', none: 'You’re up to date', checking: 'Checking…', page: 'This copy can’t update itself. Get the .deb from the download page' }[u.state] || esc(u.message || ''); },
+    // One button, for what can be done next.
+    updbtn: (s) => { const u = s.update || {}, b = (act, label, o) => '<button type="button" class="btn sm' + (o && o.p ? ' primary' : '') + '" data-act="' + act + '"' + (o && o.off ? ' disabled title="' + o.off + '"' : '') + (o && o.v ? ' data-v="' + o.v + '"' : '') + '>' + label + '</button>';
+      switch (u.state) {
+        case 'available': return b('getupdate', 'Update her', { p: true });
+        case 'ready': return b('installupdate', 'Install it', { p: true });
+        case 'installed': return b('restartapp', 'Start her again now', { p: true });
+        case 'page': return b('external', 'Open the download page', { v: 'releases', p: true });
+        case 'checking': case 'downloading': case 'installing': return b('checkupdate', 'Check for updates', { off: 'Busy with it now' });
+        case 'error': return u.retry === 'download' ? b('getupdate', 'Try again', { p: true }) : u.retry === 'install' ? b('installupdate', 'Try again', { p: true }) : u.retry === 'page' ? b('external', 'Open the download page', { v: 'releases', p: true }) : b('checkupdate', 'Try again', { p: true });
+        default: return b('checkupdate', 'Check for updates');
+      } }
   }
 };
 
@@ -610,9 +620,9 @@ async function syncStage(s) {
   const cur = s.models && s.models.current;
   const key = spot && host && cur ? [spot.host, cur.kind, cur.url, s.models.coreUrl || ''].join('|') : null;
   if (ui.stage && (ui.stage.key !== key || !document.body.contains(ui.stage.host))) { try { ui.stage.inst && ui.stage.inst.destroy(); } catch (_) {} ui.stage = null; }
-  if (key && !ui.stage) {
+  if (key && !ui.stage && ui.stageFailed !== key) {
     if (cur.kind === 'live2d' && !s.models.coreUrl) {
-      if (!ui.coreAsked) { ui.coreAsked = true; const r = await H.ensureLive2dCore(); if (!r.ok) { ui.stageError = 'Couldn’t get the Live2D runtime from Live2D: ' + r.reason; } refresh(); }
+      if (!ui.coreAsked) { ui.coreAsked = true; const r = await H.ensureLive2dCore(); if (!r.ok) { ui.stageError = 'The Live2D runtime couldn’t be downloaded. ' + r.reason; } refresh(); }
       return;
     }
     const entry = { key, host, inst: null, spot };
@@ -627,7 +637,9 @@ async function syncStage(s) {
       if (m && !m.thumb) setTimeout(() => { const d = entry.inst && entry.inst.snapshot(); if (d) H.saveModelThumb(cur.id, d); }, 1800);
     } catch (e) {
       if (ui.stage === entry) ui.stage = null;
-      ui.stageError = 'Couldn’t load her body: ' + (e.message || e);
+      console.error('body', e);
+      ui.stageError = 'Her body couldn’t be loaded. Its file may be damaged or not a model this app can show.';
+      ui.stageFailed = key;
     } finally { ui.stageLoading = false; rebuildPart('viewfill'); rebuildPart('moodmap'); rebuildPart('warn'); render(); }
   }
   const inst = ui.stage && ui.stage.inst;
@@ -647,12 +659,12 @@ function rebuildPart(name) { const el = $('[data-part="' + name + '"]'); if (el)
 // Fresh pictures of her body: for the Command Center and for when she looks at herself.
 setInterval(() => {
   const s = ui.snap, inst = ui.stage && ui.stage.inst;
-  if (!s || !inst || !document.hasFocus && false) return;
+  if (!s || !inst || !NxPace.seen() || NxPace.still()) return;
   const d = inst.snapshot(); if (d) H.saveLive(d);
 }, 30000);
 H.onCapture(() => { const inst = ui.stage && ui.stage.inst; H.sendCapture(inst ? inst.snapshot() : null); });
 // Keep her listening and looking state fresh between snapshots.
-setInterval(() => { if (ui.snap && ui.stage && ui.stage.inst) syncStage(ui.snap); }, 700);
+setInterval(() => { if (ui.snap && ui.stage && ui.stage.inst && NxPace.seen()) syncStage(ui.snap); }, 700);
 
 /* ---------------- rendering ---------------- */
 function render() {
@@ -666,6 +678,7 @@ function render() {
     ui.built = ui.screen;
     afterBuild(s);
   }
+  notices(s);
   const ps = NX.parts[ui.screen] || {};
   const tp = NX.top(s);
   for (const k of Object.keys(tp)) { const el = $('[data-part="' + k + '"]'); if (el && el._html !== tp[k]) { el.innerHTML = tp[k]; el._html = tp[k]; } }
@@ -673,30 +686,53 @@ function render() {
     const fold = el.closest('[data-fold]');
     const fn = fold ? (parts[fold.getAttribute('data-fold')] || {})[el.getAttribute('data-part')] : ps[el.getAttribute('data-part')];
     if (!fn) continue;
-    if (el.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') continue;
+    // Never swapped under a box or a list he's using.
+    if (el.contains(document.activeElement) && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName) && document.activeElement.type !== 'checkbox') continue;
     const html = fn(s);
     if (el._html !== html) {
       const msgs = el.getAttribute('data-part') === 'msgs';
       const atBottom = msgs && el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+      // The button he's on keeps the focus when its words change.
+      const f = el.contains(document.activeElement) ? [...el.querySelectorAll('button,input,select')].indexOf(document.activeElement) : -1;
       el.innerHTML = html;
       el._html = html;
+      if (f >= 0) { const n = el.querySelectorAll('button,input,select')[f]; if (n) n.focus({ preventScroll: true }); }
       if (msgs && (atBottom || !el._scrolled)) { el.scrollTop = el.scrollHeight; el._scrolled = true; }
     }
   }
   for (const b of document.querySelectorAll('#nav button[data-s]')) {
     const cur = b.getAttribute('data-s') === ui.screen;
     b.classList.toggle('on', cur);
+    if (cur && !b.hasAttribute('aria-current')) b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     if (cur) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   }
   const cc = $('[data-part="ccbox"]');
   if (cc) { cc.textContent = 'AI Command Center: ' + s.commandCenter; cc.style.borderStyle = s.commandCenter === 'connected' ? 'solid' : 'dashed'; cc.style.color = s.commandCenter === 'connected' ? 'var(--sage-l)' : ''; }
   const bl = $('[data-part="brainline"]');
-  if (bl) { const en = s.engine || {}; bl.textContent = 'Brain: ' + ((en.answering === 'colibri' && en.model) || s.brain.model) + ' (gen ' + s.brain.generation + ') on your Nvidia PC (RTX 5070) · ' + (en.answering === 'colibri' ? 'Colibri' : 'Ollama') + (en.tokensPerSec ? ' · ' + en.tokensPerSec + ' tokens/s' : '') + ' · offline' + (s.brain.ok ? '' : ' · not reachable'); }
+  // Which brain is really in use, and where, from the last check.
+  if (bl) { const en = s.engine || {}, col = en.now === 'colibri'; bl.textContent = en.now === undefined ? 'Checking her brain…' : en.now === null ? 'Brain: not reachable' : 'Brain: ' + ((col ? en.colibri.model : en.ollama.model) || s.brain.model) + (s.brain.generation ? ' (generation ' + s.brain.generation + ')' : '') + ' · ' + (col ? 'Colibri' : 'Ollama') + ' on ' + en.place + (en.tokensPerSec ? ' · ' + en.tokensPerSec + ' tokens/s' : ''); }
   avatarLife(s);
   const v = document.getElementById('avatar-view'); if (v) v.className = 'view3d scene-' + (s.avatar.settings.scene || 'moon') + (s.avatar.settings.bodyType === 'drawn' ? ' drawn' : '');
   syncStage(s);
-  const ib = $('[data-act="installupdate"]');
-  if (ib) ib.hidden = !(s.update && s.update.state === 'ready');
+  if (on('settings')) { fillSaved(s); NX.fillSettings(s); }
+  const mic = $('#mic-btn');
+  if (mic) { const off = !s.settings.senses.hearing && !ui.recording; mic.disabled = off; mic.title = off ? 'Her hearing is off. Turn it on in Needs & mood › Senses' : ui.recording ? 'Stop and send' : 'Talk by voice'; }
+}
+
+// What's wrong right now, on every screen (src/main/notices.js), each with a button that does something about it.
+function notices(s) {
+  const box = $('#notices');
+  const html = (s.notices || []).map((n) => '<div class="notice ' + (n.tone === 'info' ? 'info' : '') + '"><span>' + esc(n.text) + '</span><span class="nbtns">' + n.actions.map((a) => '<button type="button" class="btn' + (a.primary ? ' p' : '') + '" data-act="' + esc(a.act) + '"' + (a.data != null ? ' data-v="' + esc(a.data) + '" data-to="' + esc(a.data) + '"' : '') + (a.anchor ? ' data-anchor="' + esc(a.anchor) + '"' : '') + (a.disabled ? ' disabled title="Looking now"' : '') + '>' + esc(a.label) + '</button>').join('') + '</span></div>').join('');
+  if (box._html !== html) { box.innerHTML = html; box._html = html; }
+}
+// Every setting shows what's saved: also after a change that wasn't taken, or one made somewhere else (a wish he said yes
+// to). A box he's typing in is left alone.
+function fillSaved(s) {
+  for (const el of document.querySelectorAll('[data-set]')) {
+    if (el === document.activeElement && el.type !== 'checkbox') continue;
+    const v = getPath(s.settings, el.getAttribute('data-set'));
+    if (el.type === 'checkbox') el.checked = !!v; else { const t = v == null ? '' : String(v); if (el.value !== t) el.value = t; }
+  }
 }
 
 function afterBuild(s) {
@@ -706,14 +742,10 @@ function afterBuild(s) {
   }
   if (on('avatar')) { $('#let-suggest').checked = !!s.avatar.settings.letHerSuggest; $('#smooth-motion').checked = s.avatar.settings.smooth !== false; }
   if (on('settings')) {
-    for (const el of document.querySelectorAll('[data-set]')) {
-      const v = getPath(s.settings, el.getAttribute('data-set'));
-      if (el.type === 'checkbox') el.checked = !!v; else el.value = v == null ? '' : v;
-    }
-    H.listModels().then((m) => { $('#model-list').innerHTML = m.map((x) => '<option value="' + esc(x) + '">').join(''); });
-    H.listCheckpoints().then((m) => { $('#ckpt-list').innerHTML = m.map((x) => '<option value="' + esc(x) + '">').join(''); });
-    if (ui.anchor) { const el = document.getElementById(ui.anchor); if (el) el.scrollIntoView(); ui.anchor = null; }
-  }
+    fillSaved(s);
+    H.listModels().then((m) => { $('#model-list').innerHTML = m.map((x) => '<option value="' + esc(x) + '">').join(''); }).catch(() => {});
+    H.listCheckpoints().then((m) => { $('#ckpt-list').innerHTML = m.map((x) => '<option value="' + esc(x) + '">').join(''); }).catch(() => {});
+      }
   if (on('memories')) loadMemories();
   NX.afterBuild(ui.screen, s);
   if (ui.screen === 'talk') {
@@ -739,6 +771,7 @@ let blinkTimer = null;
 function avatarLife() {
   if (blinkTimer) return;
   blinkTimer = setInterval(() => {
+    if (!NxPace.seen() || NxPace.still()) return;
     const b = document.getElementById('blink-img');
     if (!b || ui.speaking) return;
     b.style.opacity = '1';
@@ -746,11 +779,14 @@ function avatarLife() {
   }, 4200);
 }
 
-async function speakText(text) {
-  const s = ui.snap;
-  const r = await H.speak(text, s.avatar.settings.voice);
-  if (!r.ok) { toast('Her voice isn’t ready: ' + r.reason); return; }
-  const audio = $('#voice-audio');
+async function speakText(text, voice) {
+  if (ui.speaking || ui.voiceBusy) return;
+  ui.voiceBusy = true;
+  toastOnce('voice', 'Getting her voice ready. The first time, it downloads once.', 2500);
+  let r;
+  try { r = await H.speak(text, voice || ui.snap.avatar.settings.voice); } finally { ui.voiceBusy = false; toastDone('voice'); }
+  if (!r.ok) { toast('Her voice isn’t ready. ' + r.reason + ' Press ▶ to try again.'); return; }
+  const audio = new Audio();   // a new one each time: a player can only be wired to her mouth once
   audio.src = 'data:audio/wav;base64,' + r.wav;
   audio.volume = r.volume;
   ui.speaking = true;
@@ -769,12 +805,17 @@ async function speakText(text) {
     if (t) t.style.opacity = peak > 12 ? '1' : '0';
     const inst = ui.stage && ui.stage.inst;
     if (inst) inst.speak(Math.min(1, Math.max(0, (peak - 6) / 50)), AvatarStage.visemeFromSpectrum(freq));
+    if (inst && NxPace.still() && inst.pace) inst.pace.poke();
     requestAnimationFrame(tick);
   };
-  audio.onended = () => { ui.speaking = false; const t = document.getElementById('talk-img'); if (t) t.style.opacity = '0'; const inst = ui.stage && ui.stage.inst; if (inst) inst.speak(0); ctx.close(); };
-  await audio.play();
+  audio.onerror = audio.onended = () => { ui.speaking = false; const t = document.getElementById('talk-img'); if (t) t.style.opacity = '0'; const inst = ui.stage && ui.stage.inst; if (inst) inst.speak(0); ctx.close(); };
+  try { await audio.play(); } catch (e) { audio.onended(); toast('This PC couldn’t play her voice. Check its sound output, then press ▶ again.'); return; }
   tick();
 }
+// A small note only when something takes longer than it should.
+const slow = {};
+function toastOnce(k, msg, after) { clearTimeout(slow[k]); slow[k] = setTimeout(() => toast(msg), after); }
+function toastDone(k) { clearTimeout(slow[k]); }
 
 /* Hearing: record 16 kHz audio while the mic button is on */
 async function toggleMic() {
@@ -788,10 +829,11 @@ async function toggleMic() {
     const len = rec.chunks.reduce((a, c) => a + c.length, 0);
     const pcm = new Float32Array(len); let o = 0;
     for (const c of rec.chunks) { pcm.set(c, o); o += c.length; }
-    if (len < 8000) return;
+    if (len < 8000) { toast('That was too short to hear. Press once, talk, then press again.'); return; }
     toast('Listening to what you said…');
     const r = await H.hear(Array.from(pcm));
-    if (!r.ok) { toast('She couldn’t hear: ' + r.reason); return; }
+    if (!r.ok) { toast('She couldn’t hear that. ' + r.reason + ' Press the microphone to try again.'); return; }
+    if (!r.text) { toast('She didn’t catch any words. Try again a little closer to the microphone.'); return; }
     if (r.text) { ui.autoSpeak = true; await sendTalk(r.text, true); }
     return;
   }
@@ -807,16 +849,18 @@ async function toggleMic() {
     ui.recording = { stream, ctx, node, chunks };
     btn.classList.add('on');
     H.setListening(true);
-  } catch (e) { toast('No microphone: ' + e.message); }
+  } catch (e) { toast(e && e.name === 'NotFoundError' ? 'This PC has no microphone. Plug one in, then try again.' : 'The microphone didn’t open. Another app may be using it. Try again.'); }
 }
 
-async function sendTalk(text, byVoice) {
-  if (!text.trim()) return;
+async function sendTalk(text, byVoice, retry) {
+  if (!text.trim() && !retry) return;
   ui.waitingReply = true;
-  ui.snap.talk.chat.push({ id: 'tmp', at: Date.now(), role: 'you', text });
+  if (retry) ui.snap.talk.chat = ui.snap.talk.chat.filter((m) => m.id !== retry); else ui.snap.talk.chat.push({ id: 'tmp', at: Date.now(), role: 'you', text });
   render();
-  const reply = await H.talk(text, { voice: !!byVoice });
-  ui.waitingReply = false;
+  let reply = null;
+  try { reply = await H.talk(text, { voice: !!byVoice, retry }); }
+  catch (e) { toast('She couldn’t answer. ' + e.message); const ta = $('#talk-input'); if (ta && !ta.value && !retry) ta.value = text; }
+  finally { ui.waitingReply = false; }
   ui.snap = await H.snapshot();
   render();
   if ((byVoice || ui.autoSpeak) && reply && reply.text && !reply.error) { ui.autoSpeak = false; speakText(reply.text); }
@@ -826,10 +870,11 @@ async function sendTalk(text, byVoice) {
 function go(screen, anchor) {
   if (NX.ALIAS[screen]) screen = NX.ALIAS[screen];
   if (!SCREENS.includes(screen)) screen = 'talk';
-  ui.screen = screen; ui.anchor = anchor || null;
+  ui.screen = screen;
   if (location.hash !== '#' + screen) history.replaceState(null, '', '#' + screen);
   render();
   $('#content').scrollTop = 0; window.scrollTo(0, 0);
+  const to = anchor && document.getElementById(anchor); if (to) to.scrollIntoView();
 }
 
 document.addEventListener('click', async (e) => {
@@ -837,17 +882,32 @@ document.addEventListener('click', async (e) => {
   if (nav) { e.preventDefault(); go(nav.getAttribute('data-s')); return; }
   const el = e.target.closest('[data-act]');
   if (!el) return;
-  const act = el.getAttribute('data-act'), v = el.getAttribute('data-v'), id = el.getAttribute('data-id');
   if (el.tagName === 'A') e.preventDefault();
+  if (el._busy) return;
+  el._busy = true;
+  // What goes wrong is always said, in the words main gives back.
+  try { await doAct(el, e); } catch (x) { toast(x && x.message ? x.message : 'That didn’t work. Try again.'); } finally { el._busy = false; }
+  refresh().catch(() => {});
+});
+async function doAct(el, e) {
+  const act = el.getAttribute('data-act'), v = el.getAttribute('data-v'), id = el.getAttribute('data-id');
   const s = ui.snap;
   switch (act) {
     case 'go': go(el.getAttribute('data-to'), el.getAttribute('data-anchor')); break;
-    case 'sleep': await H.sleepNow(); toast(s.name + ' is going to sleep.'); break;
+    case 'sleep': { const r = await H.sleepNow(); toast(r.ok ? s.name + ' is going to sleep.' : r.reason); break; }
+    case 'brainretry': { const r = await H.retryBrain(); toast(r.ok ? 'Her brain is back.' : 'Still nothing. Is Colibri or Ollama running?'); break; }
+    case 'hearthai': await H.openHearthAi(); break;
+    case 'external': await H.openExternal(v); break;
+    case 'dismissproblem': await H.dismissProblem(v); break;
+    case 'restartapp': await H.restartApp(); break;
+    case 'linkretry': { const l = await H.retryLink(); toast(l && l.open ? 'Her door is open again.' : (l && l.error) || 'It couldn’t open.'); break; }
+    case 'stageretry': ui.stageFailed = null; ui.stageError = null; ui.coreAsked = false; break;
+    case 'retrytalk': if (!ui.waitingReply) await sendTalk('', false, id); break;
     case 'pause': s.status === 'paused' ? await H.resume() : await H.pause(); break;
-    case 'mic': toggleMic(); break;
-    case 'speak': { const m = s.talk.chat.find((x) => x.id === id); if (m) speakText(m.text); break; }
-    case 'redraw': { const r = await H.redrawAvatar(); if (!r.ok) toast('Couldn’t draw her: ' + r.reason); break; }
-    case 'savelook': { if (s.avatar.settings.bodyType === 'drawn') { await saveCreator(); const r = await H.saveLook(); toast(r.ok ? 'Saved. Her new look is drawn.' : 'Saved her look. Drawing failed: ' + r.reason); } else { if (ui.stage && ui.stage.inst) { const d = ui.stage.inst.snapshot(); if (d) H.saveLive(d); } toast('Saved her look.'); } break; }
+    case 'mic': await toggleMic(); break;
+    case 'speak': { const m = s.talk.chat.find((x) => x.id === id); if (m) await speakText(m.text); break; }
+    case 'redraw': { const r = await H.redrawAvatar(); if (!r.ok) toast('She couldn’t be drawn. ' + r.reason); break; }
+    case 'savelook': { if (s.avatar.settings.bodyType === 'drawn') { await saveCreator(); const r = await H.saveLook(); toast(r.ok ? 'Saved. Her new look is drawn.' : 'Saved her look, but she couldn’t be drawn. ' + r.reason); } else { if (ui.stage && ui.stage.inst) { const d = ui.stage.inst.snapshot(); if (d) H.saveLive(d); } toast('Saved her look.'); } break; }
     case 'style': await H.setSettings({ avatar: { style: v } }); break;
     case 'bodytype': {
       if (v === 'drawn' || v === 'orb') await H.useModel(v);
@@ -861,21 +921,21 @@ document.addEventListener('click', async (e) => {
     }
     case 'usemodel': { const r = await H.useModel(id); if (r && !r.ok && r.reason) toast(r.reason); ui.stageError = null; break; }
     case 'rmmodel': await H.removeModel(id); break;
-    case 'getarch': H.openExternal('archchan'); toast('Arch-chan comes as a Blender file (CC0). Open it in Blender with the VRM add-on, export as VRM, then press “Add a .vrm file”.'); break;
-    case 'vroid': H.openExternal('vroid'); break;
+    case 'getarch': await H.openExternal('archchan'); toast('Arch-chan comes as a Blender file (CC0). Open it in Blender with the VRM add-on, export as VRM, then press “Add a .vrm file”.'); break;
+    case 'vroid': await H.openExternal('vroid'); break;
     case 'camera': await H.setSettings({ avatar: { camera: v } }); if (ui.stage && ui.stage.inst) ui.stage.inst.setCamera(v); break;
     case 'resetview': if (ui.stage && ui.stage.inst) ui.stage.inst.resetView(); break;
     case 'scene': await H.setSettings({ avatar: { scene: v } }); break;
     case 'framing': await H.setSettings({ avatar: { framing: v } }); toast('Press Redraw her to draw her ' + (v === 'full' ? 'full body.' : 'head and shoulders.')); break;
     case 'roster': await H.setSettings({ avatar: Object.assign({ roster: v }, s.roster[v]) }); rebuild(); break;
-    case 'look-yes': await H.answerLook(true); toast('Trying her idea. Redrawing…'); break;
+    case 'look-yes': await H.answerLook(true); toast(s.avatar.settings.bodyType === 'drawn' ? 'Trying her idea. Redrawing…' : 'Saved her idea.'); break;
     case 'look-no': await H.answerLook(false); break;
-    case 'sample': e.stopPropagation(); { const old = s.avatar.settings.voice; s.avatar.settings.voice = v; await speakText('Hey, it’s ' + s.name + '. This is what I’d sound like.'); s.avatar.settings.voice = old; } break;
+    case 'sample': e.stopPropagation(); { await speakText('Hey, it’s ' + s.name + '. This is what I’d sound like.', v); } break;
     case 'pickvoice': await H.setSettings({ avatar: { voice: v } }); break;
     case 'wish-yes': await H.answerWish(id, 'yes'); toast('She’ll be glad.'); break;
     case 'wish-later': await H.answerWish(id, 'later'); break;
     case 'wish-talk': { const w = s.free.wishes.find((x) => x.id === id); ui.prefill = w ? 'About your wish: “' + w.text + '” — ' : ''; go('talk'); break; }
-    case 'openmade': H.openMade(); break;
+    case 'openmade': await H.openMade(); break;
     case 'exportmem': if (await H.exportMemories()) toast('Memories exported.'); break;
     case 'memfilter': ui.memFilter = v; loadMemories(); break;
     case 'editabout': ui.editingAbout = !ui.editingAbout; render(); break;
@@ -887,19 +947,19 @@ document.addEventListener('click', async (e) => {
     case 'saveidentity': await H.setIdentity({ name: $('#ai-name').value.trim() || s.name, personality: $('#ai-personality').value }); toast('Saved.'); break;
     case 'addfolder': await H.addFolder(); break;
     case 'rmfolder': await H.removeFolder(v); break;
-    case 'checkupdate': { const u = await H.checkUpdate(); if (u && u.state === 'available') { toast('Downloading update ' + u.version + '…'); H.downloadUpdate().then(refresh); } setTimeout(refresh, 1500); break; }
+    case 'checkupdate': await H.checkUpdate(); break;
+    case 'getupdate': await H.getUpdate(); break;
     case 'installupdate': await H.installUpdate(); break;
-    case 'opendata': H.openData(); break;
+    case 'opendata': await H.openData(); break;
     case 'linkfile': H.openLinkFile(); break;
     case 'linkkey': await H.newLinkKey(); toast('New key made. The Command Center picks it up from the key file.'); break;
-    case 'growsetup': { const r = await H.growthSetup(); toast(r.ok ? 'Growing is set up.' : 'Setup stopped: ' + r.reason); break; }
+    case 'growsetup': { const r = await H.growthSetup(); toast(r.ok ? 'Growing is set up.' : 'The setup stopped. ' + r.reason); break; }
     case 'grownow': { const r = await H.growNow(); if (r && r.gen) toast(r.ok ? 'She grew into generation ' + r.gen + '.' : 'Generation ' + r.gen + ' wasn\u2019t better. She kept her current brain.'); else if (r && r.reason) toast(r.reason); break; }
     case 'growstop': await H.growStop(); toast('Stopping after the current step.'); break;
     case 'usegen': await H.useGeneration(Number(v)); toast('Switched her brain.'); break;
-    case 'pullbrain': { const r = await H.pullBrain(); toast(r.ok ? 'Her brain is ready.' : 'Download failed: ' + (r.reason || '')); break; }
+    case 'pullbrain': { const r = await H.pullBrain(); toast(r.ok ? 'Her brain is ready.' : 'The download stopped. ' + (r.reason || 'It’s already running.')); break; }
   }
-  refresh();
-});
+}
 
 async function saveCreator() {
   const patch = {};
@@ -908,7 +968,9 @@ async function saveCreator() {
 }
 
 document.addEventListener('change', async (e) => {
-  const t = e.target;
+  try { await changed(e.target); } catch (x) { toast('That couldn’t be saved. ' + x.message); refresh().catch(() => {}); }
+});
+async function changed(t) {
   if (t.matches('[data-sense]')) { await H.setSettings({ senses: { [t.getAttribute('data-sense')]: t.checked } }); }
   else if (t.matches('[data-place]')) { await H.setSettings({ avatar: { places: { [t.getAttribute('data-place')]: t.checked } } }); }
   else if (t.matches('[data-avfield]')) { await saveCreator(); }
@@ -916,15 +978,18 @@ document.addEventListener('change', async (e) => {
   else if (t.matches('[data-set]')) {
     const key = t.getAttribute('data-set');
     let v = t.type === 'checkbox' ? t.checked : t.type === 'number' ? Number(t.value) : t.value;
+    if (t.type === 'number' && t.value === '') { fillSaved(ui.snap); t.value = getPath(ui.snap.settings, key); return; }   // an emptied box keeps what was saved
     await H.setSettings(setPath(key, v));
+    ui.snap = await H.snapshot();
+    if (t.type !== 'checkbox') t.value = getPath(ui.snap.settings, key);   // what was really kept (numbers stay inside their limits)
   } else return;
   refresh();
-});
+}
 
 document.addEventListener('submit', (e) => {
   if (e.target.matches('[data-form="talk"]')) {
     e.preventDefault();
-    const ta = $('#talk-input'); const text = ta.value; ta.value = '';
+    const ta = $('#talk-input'); const text = ta.value; if (ui.waitingReply) { toast('She’s still answering.'); return; } ta.value = ''; ta.style.height = '';
     sendTalk(text, false);
   }
 });
@@ -934,6 +999,7 @@ document.addEventListener('keydown', (e) => {
 });
 let searchTimer = null;
 document.addEventListener('input', (e) => {
+  if (e.target.id === 'talk-input') { e.target.style.height = '40px'; e.target.style.height = Math.min(160, e.target.scrollHeight + 2) + 'px'; }
   if (e.target.id === 'mem-search') { clearTimeout(searchTimer); searchTimer = setTimeout(() => { ui.memQuery = e.target.value; loadMemories(); }, 250); }
 });
 
@@ -945,7 +1011,9 @@ H.onNavigate((screen) => go(screen));
 window.addEventListener('hashchange', () => go(location.hash.slice(1)));
 
 (async () => {
-  ui.snap = await H.snapshot();
+  for (;;) {
+    try { ui.snap = await H.snapshot(); break; }
+    catch (e) { $('#notices').innerHTML = '<div class="notice"><span>Her screens couldn’t load. ' + esc(e.message) + ' Trying again…</span></div>'; await new Promise((r) => setTimeout(r, 3000)); }
+  }
   go(location.hash.slice(1) || 'talk');
-  if (ui.snap.update && ui.snap.update.state === 'ready') { const b = $('[data-part="installbtn"]'); if (b) b.hidden = false; }
 })();

@@ -2,9 +2,12 @@ name: Build
 
 on:
   push:
-    branches: ['**']
+    branches: ['**', '!ci/screenshots-out']
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   linux:
@@ -16,19 +19,79 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm test
+      - name: Her tests
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee "$RUNNER_TEMP/tests.txt" || { grep -E '^ *(not ok|✖)|error:|expected:|actual:' "$RUNNER_TEMP/tests.txt" | head -30 | while IFS= read -r l; do echo "::error title=Test::$l"; done; exit 1; }
+          echo "::notice title=Tests::$(grep -E '^(#|ℹ) (pass|fail) ' "$RUNNER_TEMP/tests.txt" | tr '\n' ' ')"
       - name: Her event log works inside Electron (node:sqlite)
         run: |
           ELECTRON_RUN_AS_NODE=1 npx electron -e "const { DatabaseSync } = require('node:sqlite'); const d = new DatabaseSync(':memory:'); d.exec('CREATE TABLE t (x); INSERT INTO t VALUES (1)'); if (d.prepare('SELECT x FROM t').get().x !== 1) process.exit(1); console.log('node:sqlite works in Electron, Node', process.versions.node)" \
             || { echo "::error::node:sqlite is not available in this Electron: her event log would stay off"; exit 1; }
       - run: npm run bundle
-      - name: Build AppImage and .deb
-        run: npx electron-builder --linux AppImage deb --publish never
+      - name: Build the .deb (the only way she's installed)
+        run: |
+          npx electron-builder --linux deb --publish never
+          test "$(ls dist/*.deb | wc -l)" = 1 || { echo "::error::expected one .deb"; exit 1; }
+      - name: The .deb installs, and the app's own updater takes an older one to it
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb ./dist/*.deb > /dev/null || { echo "::error::the .deb doesn't install"; exit 1; }
+          node test/ci/deb-update.js dist/*.deb
+      - name: The installed app starts with no Colibri, no Ollama and a broken memory file
+        run: |
+          export HEARTH_AI_HOME="$RUNNER_TEMP/installed" HEARTH_AI_SHOTS="$RUNNER_TEMP/installed-shots" HEARTH_AI_SHOTS_NAME=installed
+          mkdir -p "$HEARTH_AI_HOME"
+          printf '%s\n' '{"id":"m1","at":1,"kind":"event","text":"kept"}' '{"id":"m2","at":2,"te' > "$HEARTH_AI_HOME/memories.jsonl"
+          echo '{"autostart": false, "startHidden": false}' > "$HEARTH_AI_HOME/settings.json"
+          timeout 240 xvfb-run -a -s "-screen 0 1600x1000x24" "/opt/Hearth AI/hearth-ai" --no-sandbox > "$RUNNER_TEMP/installed.txt" 2>&1 || true
+          node test/ci/judge.js "$HEARTH_AI_SHOTS" || { tail -5 "$RUNNER_TEMP/installed.txt" | while IFS= read -r l; do echo "::error title=Installed app::$l"; done; exit 1; }
+          grep -q '"m1"' "$HEARTH_AI_HOME/memories.jsonl" && ls "$HEARTH_AI_HOME" | grep -q 'memories.jsonl.unreadable-' || { echo "::error::the broken memory file wasn't kept, or a memory was lost"; exit 1; }
+          echo "::notice title=Installed .deb::starts without a brain, keeps her memories"
       - uses: actions/upload-artifact@v4
         with:
           name: hearth-ai-linux
-          path: |
-            dist/*.AppImage
-            dist/*.deb
-            dist/latest-linux.yml
+          path: dist/*.deb
           if-no-files-found: error
+
+  # Every screen at 100, 150 and 200 % and on a handheld, with a brain and without one: nothing cut off or wider than the
+  # screen, no control without a name or a reason, no error in the page, and quiet when hidden or while he plays
+  # (src/main/shots.js measures, test/ci/judge.js fails the run). Put [shots] in the commit's message, or push to
+  # ci/screenshots, to also save the pictures on the ci/screenshots-out branch.
+  screens:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run bundle
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libgtk-3-0 libnss3 libxss1 libasound2t64 libgbm1 fonts-dejavu fonts-noto-color-emoji > /dev/null
+      - name: Every screen, at every scale
+        run: |
+          export HEARTH_AI_SHOTS="$RUNNER_TEMP/shots" HEARTH_AI_RAM_GB=34 HEARTH_AI_DISK_GB=1500
+          mkdir -p "$HEARTH_AI_SHOTS"
+          look() { # name, screen, scale, stand-in brain?
+            export HEARTH_AI_HOME="$RUNNER_TEMP/home-$1" HEARTH_AI_SHOTS_NAME="${1#100}"
+            if [ "$4" = brain ]; then export HEARTH_AI_FAKE=1; else unset HEARTH_AI_FAKE; fi
+            mkdir -p "$HEARTH_AI_HOME"
+            echo '{"startHidden": false, "autostart": false}' > "$HEARTH_AI_HOME/settings.json"
+            timeout 400 xvfb-run -a -s "-screen 0 $2x24" npx electron . --no-sandbox --force-device-scale-factor=$3 > "$RUNNER_TEMP/$1.txt" 2>&1 || true
+          }
+          look 100 1600x1000 1 brain
+          look 150 1920x1080 1.5 brain
+          look 200 1920x1080 2 brain
+          look handheld 1280x800 2 brain
+          look nobrain 1920x1080 1.5 none
+          node test/ci/judge.js "$HEARTH_AI_SHOTS" 5
+      - name: Save the pictures to ci/screenshots-out
+        if: always() && github.event_name == 'push' && (contains(github.event.head_commit.message, '[shots]') || github.ref_name == 'ci/screenshots')
+        run: |
+          cd "$RUNNER_TEMP/shots"
+          git init -q -b ci/screenshots-out && git add -A
+          git -c user.name=Dragongamer9 -c user.email=Dragongamer9@users.noreply.github.com commit -qm "Screenshots of ${GITHUB_SHA::7}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" ci/screenshots-out

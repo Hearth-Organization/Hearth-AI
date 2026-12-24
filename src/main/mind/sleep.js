@@ -22,21 +22,26 @@ function copyDir(src, dst, skip) {
   }
 }
 
+// What a backup leaves out: her bodies, voice files and training kit are gigabytes and don't change by themselves (they
+// stay where they are when a backup is restored); the rest are backups of backups and files she can make again.
+const NOT_BACKED_UP = ['backups', 'workspace', 'training', 'trainer', 'brain', 'models', 'vendor'];
+
 async function backup(mind) {
   mind.save();
   const name = new Date(mind.now()).toISOString().replace(/[:.]/g, '-');
-  const dst = mind.store.p('backups', name);
-  copyDir(mind.store.dir, dst, ['backups', 'workspace', 'training']);
+  const dst = mind.store.p('backups', name), part = dst + '.part';
+  // Copied under another name first: half a backup never looks like a backup.
+  try { copyDir(mind.store.dir, part, NOT_BACKED_UP); fs.renameSync(part, dst); } catch (e) { fs.rmSync(part, { recursive: true, force: true }); throw e; }
   mind.state.lastBackup = mind.now();
   // Keep the last 14 backups.
-  const all = fs.readdirSync(mind.store.p('backups')).sort();
+  const all = listBackups(mind.store).reverse();
   for (const old of all.slice(0, Math.max(0, all.length - 14))) fs.rmSync(mind.store.p('backups', old), { recursive: true, force: true });
   mind.save();
   return name;
 }
 
 function listBackups(store) {
-  try { return fs.readdirSync(store.p('backups')).sort().reverse(); } catch (_) { return []; }
+  try { return fs.readdirSync(store.p('backups')).filter((n) => !n.endsWith('.part')).sort().reverse(); } catch (_) { return []; }
 }
 
 // Restore replaces her current mind with a backup. Called only by the user.
@@ -58,7 +63,7 @@ function exportTraining(mind, moments) {
   const sys = P.identity(mind.state);
   const since = mind.state.lastSleepAt || 0;
   const lines = [];
-  const chat = mind.store.chat.items.filter((m) => m.at > since && !m.error);
+  const chat = mind.store.chat.items.filter((m) => m.at > since && !m.error && (m.role === 'you' || m.role === 'ithil'));
   for (let i = 0; i < chat.length; i++) {
     if (chat[i].role !== 'you') continue;
     const reply = chat.slice(i + 1).find((m) => m.role === 'ithil');
@@ -104,7 +109,13 @@ function calibration(store) {
 
 async function sleep(mind) {
   const start = mind.now();
-  mind.setStatus('sleeping', 'sorting the day');
+  mind.setStatus(mind.state.pausedByHim ? 'paused' : 'sleeping', mind.state.pausedByHim ? 'paused by you' : 'sorting the day');
+  // She steps back while he plays: every step waits here until the PC is free.
+  const step = async (detail) => { if (!mind.state.pausedByHim) mind.setStatus('sleeping', detail); await mind.whenClear(); };
+  let sorted = false, done = false, failed = null;
+  const closeDay = () => { exportTraining(mind, moments); store.moments.replaceAll([]); store.moments.save(); };
+  // A backup that can't be made (a full disk) never costs her the night.
+  const backUp = async () => { try { await backup(mind); mind.state.backupProblem = null; } catch (e) { mind.state.backupProblem = require('../plain').plain(e, 'The backup'); mind.emit('error', e); } };
   const store = mind.store;
   const moments = store.moments.items.slice();
   const result = { id: newId('sleep'), at: start, reviewed: moments.length, kept: 0, lessons: 0, selfChanges: 0, summary: '' };
@@ -114,6 +125,7 @@ async function sleep(mind) {
   if (mind.live) { mind.live.tick(true); result.energyBefore = Math.round(mind.live.needs.energy * 100) / 100; }
   try {
     // 1. Sort the day.
+    await step('sorting the day');
     const sample = moments.length > 220 ? moments.filter((_, i) => i % Math.ceil(moments.length / 220) === 0) : moments;
     if (sample.length) {
       const r = await mind.brain.json('TASK:SCORE\n' + P.identity(mind.state),
@@ -135,6 +147,8 @@ async function sleep(mind) {
       result.summary = r.summary || '';
     }
 
+    sorted = true;
+
     // 1b. (0.6) The team's sleep cycle on her event log: replay what happened since last night, keep the
     // summary, and mark pure chatter "forget" (left out of search, never erased). Every write goes through the gate.
     if (mind.journal && mind.journal.ok) {
@@ -151,7 +165,7 @@ async function sleep(mind) {
     }
 
     // 2. Dream.
-    mind.setStatus('sleeping', 'dreaming');
+    await step('dreaming');
     const mems = store.memories.items;
     if (mems.length) {
       const recent = mems.slice(-12), older = mems.slice(0, Math.max(0, mems.length - 12));
@@ -163,6 +177,7 @@ async function sleep(mind) {
       if (d && d.text) {
         const dream = { id: newId('dream'), at: mind.now(), title: d.title || 'Untitled dream', text: d.text, mood: d.mood || 'strange', takeaway: d.takeaway || '', sources: pick.map((m) => m.text.slice(0, 60)), themes: (d.themes || []).slice(0, 4), image: null };
         if (mind.comfy) {
+          await step('dreaming');
           try {
             await mind.brain.unload();
             dream.image = await mind.comfy.draw(d.image_prompt || d.text, dream.id + '.png', store.p('dreams'), { width: 768, height: 512 });
@@ -174,7 +189,7 @@ async function sleep(mind) {
     }
 
     // 3. Who am I now?
-    mind.setStatus('sleeping', 'thinking about herself');
+    await step('thinking about herself');
     const s = mind.state;
     const self = await mind.brain.json('TASK:SELF\n' + P.identity(s),
       'Today: ' + (result.summary || '(quiet)') + '\nRecent lessons:\n' + mind.memory.lessons().slice(-5).map((m) => '- ' + m.text).join('\n') +
@@ -194,6 +209,7 @@ async function sleep(mind) {
     }
 
     // 4. Her look, if he lets her suggest.
+    await step('thinking about herself');
     const st = mind.settings.get();
     if (st.avatar.letHerSuggest && Math.random() < 0.34) {
       try {
@@ -209,7 +225,7 @@ async function sleep(mind) {
     }
 
     // 5. Test her own mind.
-    mind.setStatus('sleeping', 'testing herself');
+    await step('testing herself');
     const mirror = await mirrorTest(mind);
     const cal = calibration(store);
     const today = dayKey(mind.now());
@@ -233,24 +249,39 @@ async function sleep(mind) {
     }
 
     // 8. Training data and backup.
-    exportTraining(mind, moments);
-    store.moments.replaceAll([]);
-    store.moments.save();
-    await backup(mind);
+    closeDay();
+    done = true;
+    await backUp();
 
     // 9. Grow a new brain from her own life, every few nights.
     if (mind.growth) {
       const can = mind.growth.canGrowTonight();
       if (can.ok) {
-        mind.setStatus('sleeping', 'growing a new brain');
+        await step('growing a new brain');
         result.growth = await mind.growth.grow('sleep');
       }
     }
   } catch (e) {
+    failed = e;
     mind.emit('error', e);
-  } finally {
-    const end = mind.now();
-    result.end = end;
+    // The day was sorted, only what came after it (a dream, her tests) failed: the night still counts, and sorting it
+    // again would keep every memory twice.
+    if (sorted && !done) { try { closeDay(); done = true; } catch (e2) { mind.emit('error', e2); } }
+    // No brain tonight: her files are still backed up, once a day.
+    if (mind.now() - (mind.state.lastBackup || 0) > 20 * 3600000) await backUp();
+  }
+  const end = mind.now();
+  result.end = end;
+  if (failed && !done) {
+    // The night didn't finish: today's moments are all still there, and she tries again in half an hour (or when he
+    // presses Sleep now). It isn't written down as a night she slept.
+    const { plain } = require('../plain');
+    mind.state.sleepProblem = { at: end, why: plain(failed, 'Her brain') };
+    mind._sleepAgainAt = end + 30 * 60000;
+    if (mind.live) mind.live.asleep = false;
+  } else {
+    mind.state.sleepProblem = null;
+    mind._sleepAgainAt = 0;
     if (mind.live) { mind.live.tick(true); mind.live.rest(3.5); mind.live.asleep = false; result.energyAfter = Math.round(mind.live.needs.energy * 100) / 100; mind.live.snapshot(true); }
     store.sleeps.add(result);
     mind.state.lastSleepDate = dayKey(start);
@@ -258,10 +289,10 @@ async function sleep(mind) {
     mind.state.drives.energy = 95;
     mind.state.drives.frustration = clamp(mind.state.drives.frustration * 0.5);
     mind.pending = mind.pending.filter((p) => p.cat === 'self');
-    mind.setStatus('awake', 'thinking');
-    mind.save();
   }
+  mind.wake();
+  mind.save();
   return result;
 }
 
-module.exports = { sleep, backup, restore, listBackups, exportTraining, mirrorTest, calibration };
+module.exports = { NOT_BACKED_UP, sleep, backup, restore, listBackups, exportTraining, mirrorTest, calibration };

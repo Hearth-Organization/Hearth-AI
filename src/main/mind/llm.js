@@ -24,7 +24,7 @@ class OllamaBrain {
     this.found = null;
   }
   // 0.7: an address he set himself wins; else the Ollama she found by herself (discover.js: this PC, then his Hearth
-  // devices on Tailscale), never saved; else this PC's.
+  // devices on the Hearth network, Tailscale only as a fallback), never saved; else this PC's.
   get url() {
     const mine = String(this.getSettings().ollamaUrl || '').trim().replace(/\/+$/, '');
     if (mine && mine !== 'http://127.0.0.1:11434') return mine;

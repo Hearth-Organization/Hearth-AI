@@ -18,7 +18,11 @@ Version 0.6.
 
 ## Install
 
-Grab the `.deb` from the build artifacts or releases. She starts when you log in and lives in the tray. Closing the window doesn't switch her off; **Quit** in the tray does. Updates come through **Settings › Check for updates**.
+She comes as a `.deb` only: grab it from the build artifacts or [releases](https://github.com/Hearth-Organization/Hearth-AI/releases) and open it. She starts when you log in and lives in the tray. Closing the window doesn't switch her off; **Quit** in the tray does.
+
+**Updates** are inside the app: **Settings › App › Check for updates**, then **Update her**. She downloads the new `.deb`, checks it against the release's `SHA256SUMS.txt`, and your PC asks for your password to install it. She never downloads or installs one by herself (`src/main/updater-deb.js`).
+
+**Releases:** when the owner pushes a version tag (his number, matching package.json), `.github/workflows/release.yml` makes a **draft** release with the `.deb` and `SHA256SUMS.txt`. Nothing is public until he presses Publish.
 
 ## Her rules
 
@@ -87,6 +91,19 @@ From 0.6 Ithil thinks with **Colibri**, and **Ollama** is her fallback. Every re
 - **Her grown brain:** a new generation is also merged into a full GGUF and imported into Colibri (`coli import`), ready to serve. While Colibri serves another model, she thinks with her grown brain in Ollama (you can turn that off). See `docs/colibri.md`.
 - The AI Command Center's `/v1/status` now also says which engine is answering (`brain.engine`, `brain.engineModel`).
 
+## When something's missing or broken
+
+She always opens. What's wrong is said in plain words at the top of every screen, with a button for it (`src/main/notices.js`): no Colibri or Ollama, a model that isn't downloaded, a file that couldn't be read or saved, a backup that couldn't be made.
+
+- **A broken file never loses anything.** The good lines stay, what's missing comes back from the `.bak` or last night's backup, and the broken file is kept beside it as `….unreadable-<time>`. What you made her forget doesn't come back from a `.bak`.
+- **No brain at bedtime:** today's moments are kept and she tries again half an hour later.
+- **While you play** (Hearth's `hearth-playing` mark, gamescope, or a busy GPU) she's off the GPU, her desktop buddy leaves the screen, nothing of hers moves, and a sleep waits until you're done.
+- **Reduce motion** in Hearth's Settings › Accessibility holds her still too.
+
+## On Hearth's Cooler Screen
+
+What she says is written to `$XDG_RUNTIME_DIR/hearth/ithil-says.json` as `{"text", "at"}` (milliseconds), only for you and gone after a restart. The Cooler Screen shows it for two minutes.
+
 ## Her files
 
 Everything lives in `~/HearthAI`: memories, thoughts, chats, dreams, her avatar, nightly backups (last 14 kept), and `training/`. That's her life written out in chat format every night, ready for fine-tuning a model of her own later.
@@ -98,5 +115,7 @@ npm install
 npm test            # mind tests with a stand-in brain
 npm run fake        # run the app without Colibri or Ollama
 npm start           # run with Colibri and/or Ollama
-npm run dist        # build AppImage + .deb
+npm run dist        # build the .deb
 ```
+
+CI (`build.yml`) also opens every screen at 100, 150 and 200 % and on a handheld, with a brain and without, and fails on anything cut off, unnamed, broken or busy at rest (`src/main/shots.js`, `test/ci/judge.js`). `[shots]` in a commit's message saves the pictures on the `ci/screenshots-out` branch.

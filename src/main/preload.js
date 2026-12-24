@@ -1,7 +1,8 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
 
-const call = (ch) => (...args) => ipcRenderer.invoke(ch, ...args);
+// Her answers, or what went wrong in plain words (without Electron's own wrapping around it).
+const call = (ch) => (...args) => ipcRenderer.invoke(ch, ...args).catch((e) => { throw new Error(String((e && e.message) || e).replace(/^Error invoking remote method '[^']*': (Error: )?/, '')); });
 
 contextBridge.exposeInMainWorld('hearth', {
   snapshot: call('snapshot'),
@@ -46,8 +47,13 @@ contextBridge.exposeInMainWorld('hearth', {
   listModels: call('models:list'),
   listCheckpoints: call('comfy:checkpoints'),
   checkUpdate: call('update:check'),
-  downloadUpdate: call('update:download'),
+  getUpdate: call('update:get'),
   installUpdate: call('update:install'),
+  restartApp: call('app:restart'),
+  retryBrain: call('brain:retry'),
+  openHearthAi: call('hearth:ai'),
+  dismissProblem: call('problem:dismiss'),
+  retryLink: call('link:retry'),
   openMade: call('open:workspace'),
   openData: call('open:data'),
   showWindow: call('window:show'),
@@ -63,5 +69,6 @@ contextBridge.exposeInMainWorld('hearth', {
   colibriImport: call('colibri:import'),
   colibriDownload: call('colibri:download'),
   onSnapshot: (fn) => ipcRenderer.on('snapshot', (_e, s) => fn(s)),
+  onPace: (fn) => ipcRenderer.on('pace', (_e, p) => fn(p)),
   onNavigate: (fn) => ipcRenderer.on('navigate', (_e, s) => fn(s))
 });

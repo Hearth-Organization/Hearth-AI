@@ -91,13 +91,75 @@ test('a new key locks out the old one', async () => {
 test('Server mode on this PC can put her to sleep, and who reached her is noted (no keys)', async () => {
   const { mind, link, call, store } = await setup();
   try {
-    assert.equal((await call('POST', '/v1/sleep', {}, 'wrong')).status, 401);
-    const r = await call('POST', '/v1/sleep', {});
+    assert.equal((await call('POST', '/sleep', {}, 'wrong')).status, 401);
+    const r = await call('POST', '/sleep', {});
     assert.equal(r.status, 200);
     assert.equal(r.json.ok, true);
-    await call('GET', '/v1/status');
+    await call('GET', '/status');
     const seen = JSON.parse(fs.readFileSync(path.join(store.dir, 'link-clients.json'), 'utf8'));
     assert.equal(seen['Team lead'].via, 'this PC');
     assert.ok(!JSON.stringify(seen).includes(JSON.parse(fs.readFileSync(path.join(store.dir, 'connect.json'), 'utf8')).token));
   } finally { link.stop(); mind.stop(); }
+});
+
+// Dec 11, 2026: his devices on the Hearth network connect by themselves (the owner: "Ithil ai command center ect, all
+// need to just auto connect as well"). Hearth Link is faked: CI has no hearth0.
+test('start() opens her door (it used to reach for a request that wasn\'t there)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ithil-link-start-'));
+  const store = new Store(dir);
+  const settings = new Settings(store);
+  const mind = new Mind({ store, brain: new FakeBrain(), settings, rules: new Rules(store), body: null });
+  const link = new Link(mind, { port: 0, net: { ...require('../src/main/hearthnet'), netStatus: async () => null } });
+  try {
+    assert.doesNotThrow(() => link.start());
+    await new Promise((r) => setTimeout(r, 100));
+    assert.ok(link.address(), 'listening');
+    assert.equal(link.view().hearth.on, false);
+    assert.match(link.view().hearth.missing, /Hearth Link isn't installed/);
+  } finally { link.stop(); }
+});
+
+test('Hearth network: only his own devices, arriving over hearth0, are let in without the key', async () => {
+  const { link, call, settings, base } = await setup();
+  const net = require('../src/main/hearthnet');
+  const NET = { on: true, running: true, address: '10.77.0.2', host: 'chris-hearth.hearth', peers: [{ id: 'a', name: 'laptop', host: 'laptop.hearth', address: '10.77.0.5', connected: true, relay: false }] };
+  let calls = 0;
+  link.net = { ...net, netStatus: async () => { calls++; return NET; } };
+  try {
+    await link.refreshHearth();
+    const sock = (remote, local) => ({ socket: { remoteAddress: remote, localAddress: local } });
+    assert.equal(await link.fromHearthDevice(sock('::ffff:10.77.0.5', '::ffff:10.77.0.2')), true, 'his laptop over the Hearth network');
+    assert.equal(await link.fromHearthDevice(sock('10.77.0.5', '127.0.0.1')), false, 'not arriving on hearth0');
+    assert.equal(await link.fromHearthDevice(sock('192.168.1.5', '10.77.0.2')), false, 'not the Hearth network');
+    const before = calls;
+    assert.equal(await link.fromHearthDevice(sock('10.77.0.66', '10.77.0.2')), false, 'a Hearth address Hearth Link doesn\'t list');
+    assert.ok(calls <= before + 1, 'asks Hearth Link again at most once');
+    assert.equal(link.hearthWanted(), '10.77.0.2', 'she listens on her Hearth network address by herself');
+    assert.equal(link.view().hearth.on, true);
+    // Over 127.0.0.1 the key is still needed.
+    assert.equal((await call('GET', '/status', null, 'wrong')).status, 401);
+    const hello = await (await fetch(base + '/hello')).json();
+    assert.equal(hello.keyless, false);
+    assert.equal(hello.hearth.host, 'chris-hearth.hearth');
+    // He can turn it off; his saved settings are never changed by her.
+    const was = JSON.stringify(settings.get());
+    await link.refreshHearth();
+    assert.equal(JSON.stringify(settings.get()), was, 'nothing saved over his settings');
+    settings.setByUser({ allowHearthNetwork: false });
+    assert.equal(link.hearthWanted(), '');
+    assert.equal(await link.fromHearthDevice(sock('10.77.0.5', '10.77.0.2')), false);
+    settings.setByUser({ allowHearthNetwork: true, allowLanConnections: true });
+    assert.equal(link.hearthWanted(), '', 'his home network setting already listens everywhere');
+  } finally { link.stop(); }
+});
+
+test('Hearth network: a new setting, on by default, and his saved settings stay as they were', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ithil-set-'));
+  const store = new Store(dir);
+  store.writeState('settings', { allowLanConnections: true, allowHearthNetwork: false });
+  const s = new Settings(store);
+  assert.equal(s.get().allowHearthNetwork, false);
+  assert.equal(s.get().allowLanConnections, true);
+  const fresh = new Settings(new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'ithil-set2-'))));
+  assert.equal(fresh.get().allowHearthNetwork, true);
 });

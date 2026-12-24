@@ -21,26 +21,26 @@
 </div>
 <nav id="nav" aria-label="Ithil">
   <div class="sec" data-part="navname">Ithil</div>
-  <button type="button" data-s="talk"><span class="ico">💬</span>Talk</button>
-  <button type="button" data-s="avatar"><span class="ico">✨</span>Avatar</button>
-  <button type="button" data-s="mind"><span class="ico">🧠</span>Mind</button>
-  <button type="button" data-s="memory"><span class="ico">📜</span>Memory</button>
-  <button type="button" data-s="mood"><span class="ico">🌗</span>Needs &amp; mood</button>
-  <button type="button" data-s="journal"><span class="ico">🌙</span>Journal &amp; sleep</button>
+  <button type="button" data-s="talk"><span class="ico" aria-hidden="true">💬</span><span class="nl">Talk</span></button>
+  <button type="button" data-s="avatar"><span class="ico" aria-hidden="true">✨</span><span class="nl">Avatar</span></button>
+  <button type="button" data-s="mind"><span class="ico" aria-hidden="true">🧠</span><span class="nl">Mind</span></button>
+  <button type="button" data-s="memory"><span class="ico" aria-hidden="true">📜</span><span class="nl">Memory</span></button>
+  <button type="button" data-s="mood"><span class="ico" aria-hidden="true">🌗</span><span class="nl">Needs &amp; mood</span></button>
+  <button type="button" data-s="journal"><span class="ico" aria-hidden="true">🌙</span><span class="nl">Journal &amp; sleep</span></button>
   <div class="sec">Safety &amp; checks</div>
-  <button type="button" data-s="gate"><span class="ico">🛡️</span>Gate</button>
-  <button type="button" data-s="tests"><span class="ico">🧪</span>Tests</button>
+  <button type="button" data-s="gate"><span class="ico" aria-hidden="true">🛡️</span><span class="nl">Gate</span></button>
+  <button type="button" data-s="tests"><span class="ico" aria-hidden="true">🧪</span><span class="nl">Tests</span></button>
   <div class="sec owner">Owner only</div>
-  <button type="button" data-s="settings"><span class="ico">🔑</span>Settings</button>
+  <button type="button" data-s="settings"><span class="ico" aria-hidden="true">🔑</span><span class="nl">Settings</span></button>
   <div class="navnote" data-part="navnote">Everything here comes from her event log.</div>
   <div class="navfoot">
-    <div data-part="brainline">Brain: local model on your Nvidia PC · Ollama</div>
-    <div class="cc-box" data-part="ccbox">AI Command Center: not connected</div>
+    <div data-part="brainline">Checking her brain…</div>
+    <div class="cc-box" data-part="ccbox">AI Command Center: checking…</div>
   </div>
 </nav>
-<div id="content"></div>
+<div id="main"><div id="notices" role="status" aria-live="polite"></div><div id="content"></div></div>
 <div class="nmodal" id="nmodal"><div class="box" id="nmodal-box"></div></div>
-<audio id="voice-audio"></audio>
+<script src="pace.js"></script>
 <script src="vendor/stage.js"></script>
 <script src="avatars.js"></script>
 <script src="brain3d.js"></script>
