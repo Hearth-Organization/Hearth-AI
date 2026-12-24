@@ -2,12 +2,19 @@
 // Ithil's door for the Hearth AI Command Center. A small local HTTP API with
 // a secret key. The Command Center reads the key from ~/HearthAI/connect.json
 // (same PC), or you paste it in (another device, only if you allow it).
+// Dec 11, 2026 (the owner: "Ithil ai command center ect, all need to just auto connect"): his own devices on the
+// Hearth network (Hearth Link, 10.77.0.0/16 on hearth0, src/main/hearthnet.js) reach her with no key and no setup.
+// She also listens on her Hearth network address (only his own paired devices can reach it), and a request that
+// arrives there from one of the devices Hearth Link lists as his is let in without the key. Everyone else still
+// needs the key. "Let my devices on the Hearth network connect" (allowHearthNetwork) turns this off.
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
 const PORT = 47860;
+const HEARTH_CHECK_MS = 60 * 1000;
+const bare = (a) => String(a || '').replace(/^::ffff:/i, '');
 
 class Link {
   constructor(mind, o) {
@@ -28,6 +35,11 @@ class Link {
     this.onThought = (t) => this.broadcast('thought', { at: t.at, text: t.text });
     mind.on('thought', this.onThought);
     this._statusTimer = null;
+    this.net = this.o.net || require('./hearthnet');
+    // What Hearth Link says right now (never saved): this PC's Hearth network address and his devices' addresses.
+    this.hearth = { address: '', host: '', peers: new Set(), missing: '', checkedAt: 0 };
+    this.hearthServer = null;
+    this._hearthTimer = null;
   }
   writeFile() {
     const lan = !!this.settings.get().allowLanConnections;
@@ -37,21 +49,66 @@ class Link {
   newKey() { this.token = crypto.randomBytes(24).toString('hex'); this.writeFile(); return this.token; }
   connected() { return Date.now() - this.lastSeen < 90000 || this.clients.size > 0; }
   view() {
-    return { enabled: this.settings.get().allowCommandCenter !== false, connected: this.connected(), client: this.lastClient, port: this.port, lan: !!this.settings.get().allowLanConnections, keyFile: this.file };
+    const st = this.settings.get();
+    return {
+      enabled: st.allowCommandCenter !== false, connected: this.connected(), client: this.lastClient, port: this.port, lan: !!st.allowLanConnections, keyFile: this.file,
+      // The Hearth network as it is now: { allowed, on, address, host, listening, missing }.
+      hearth: { allowed: st.allowHearthNetwork !== false, on: Boolean(this.hearth.address), address: this.hearth.address, host: this.hearth.host, devices: this.hearth.peers.size, listening: Boolean(this.hearthServer) || Boolean(st.allowLanConnections && this.server && this.hearth.address), missing: this.hearth.missing },
+    };
+  }
+
+  // Ask Hearth Link who's on the Hearth network (at start, every minute, and when an address of the Hearth network she
+  // doesn't know yet knocks). Never throws: no Hearth Link just means no Hearth network, said in plain words.
+  async refreshHearth() {
+    const n = this._hearthAsk = (this._hearthAsk || 0) + 1;
+    let s = null;
+    try { s = await this.net.netStatus(this.o.execFileImpl); } catch (_) { s = null; }
+    if (n !== this._hearthAsk) return this.hearth; // a newer answer wins
+    const up = s && s.on !== false && s.address;
+    this.hearth = {
+      address: up ? s.address : '',
+      host: up ? s.host || '' : '',
+      peers: new Set(up ? s.peers.map((p) => p.address) : []),
+      missing: !s ? 'Hearth Link isn\'t installed or isn\'t answering' : !up ? 'The Hearth network is off on this PC' : '',
+      checkedAt: Date.now(),
+    };
+    this.listenHearth();
+    return this.hearth;
+  }
+
+  // The address to listen on for the Hearth network, or '' (Command Center off, Hearth network off or not allowed, or
+  // already reachable because he allowed his home network, which listens everywhere).
+  hearthWanted() {
+    const st = this.settings.get();
+    if (!this.server || st.allowCommandCenter === false || st.allowHearthNetwork === false || st.allowLanConnections) return '';
+    return this.net.isHearthV4(this.hearth.address) ? this.hearth.address : '';
+  }
+
+  listenHearth() {
+    const want = this.hearthWanted();
+    const have = this.hearthServer && this.hearthServer._hearthAddress;
+    if (want === (have || '')) return;
+    if (this.hearthServer) { try { this.hearthServer.close(); } catch (_) {} this.hearthServer = null; }
+    if (!want || !this.port) return;
+    const srv = http.createServer((req, res) => this.handle(req, res).catch((e) => this.send(res, 500, { error: String(e.message || e) })));
+    srv._hearthAddress = want;
+    // hearth0 going away (Hearth Link stopped) is not her failing: the next check listens again.
+    srv.on('error', () => { if (this.hearthServer === srv) this.hearthServer = null; try { srv.close(); } catch (_) {} });
+    srv.listen(this.port, want);
+    this.hearthServer = srv;
+  }
+
+  // A request that came in over the Hearth network from one of his own devices (Hearth Link's list).
+  async fromHearthDevice(req) {
+    if (this.settings.get().allowHearthNetwork === false) return false;
+    const remote = bare(req.socket.remoteAddress), local = bare(req.socket.localAddress);
+    if (!this.net.isHearthV4(remote) || !this.hearth.address || local !== this.hearth.address) return false;
+    if (!this.hearth.peers.has(remote) && Date.now() - this.hearth.checkedAt > 10000) await this.refreshHearth();
+    return this.hearth.peers.has(remote) && local === this.hearth.address;
   }
 
   start() {
     this.stop();
-    // Hearth OS Server mode (on this PC only) can put her to sleep: the owner's "Put her to sleep" on his dashboard.
-    const local = /^(::1|127\.|::ffff:127\.)/.test(String(req.socket.remoteAddress || ''));
-    if (req.method === 'POST' && u.pathname === '/v1/sleep') {
-      if (!local) return this.send(res, 403, { error: 'Only Hearth on this PC can put her to sleep.' });
-      if (this.mind.state.status === 'sleeping') return this.send(res, 200, { ok: true, already: true });
-      this.mind.moment('He put me to sleep from Server mode.', 'self');
-      this.mind.sleep();
-      return this.send(res, 200, { ok: true });
-    }
-    this.noteClient(String(req.headers['x-client'] || 'AI Command Center'), req.socket.remoteAddress);
     const st = this.settings.get();
     if (st.allowCommandCenter === false) return;
     const host = st.allowLanConnections ? '0.0.0.0' : '127.0.0.1';
@@ -60,9 +117,16 @@ class Link {
     this.server.on('error', (e) => this.mind.emit('error', e));
     this.server.listen(this.port, host, () => { if (!this.port) { this.port = this.server.address().port; this.writeFile(); } });
     this._statusTimer = setInterval(() => this.broadcast('status', this.status()), 5000);
+    // The Hearth network: by itself, at start and every minute (one small call to Hearth Link, nothing busy at rest).
+    this.refreshHearth().catch(() => {});
+    this._hearthTimer = setInterval(() => this.refreshHearth().catch(() => {}), HEARTH_CHECK_MS);
+    if (this._hearthTimer.unref) this._hearthTimer.unref();
   }
   stop() {
     if (this._statusTimer) clearInterval(this._statusTimer);
+    if (this._hearthTimer) clearInterval(this._hearthTimer);
+    this._statusTimer = this._hearthTimer = null;
+    if (this.hearthServer) { try { this.hearthServer.close(); } catch (_) {} this.hearthServer = null; }
     for (const c of this.clients) { try { c.end(); } catch (_) {} }
     this.clients.clear();
     if (this.server) { this.server.close(); this.server = null; }
@@ -92,7 +156,7 @@ class Link {
     const now = Date.now(), key = String(name).slice(0, 60);
     this.seen = this.seen || {};
     const a = String(addr || '').replace(/^::ffff:/, '');
-    const via = /^(127\.|::1$)/.test(a) ? 'this PC' : /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a) ? 'Tailscale' : 'home network';
+    const via = this.net.via(a);
     const prev = this.seen[key];
     this.seen[key] = { at: now, via };
     if (prev && prev.via === via && now - prev.at < 60000) return;
@@ -126,8 +190,10 @@ class Link {
 
   async handle(req, res) {
     const u = new URL(req.url, 'http://x');
-    if (u.pathname === '/v1/hello') return this.send(res, 200, { app: 'hearth-ai', name: this.mind.state.name, version: this.o.version || '', auth: 'Bearer token from ~/HearthAI/connect.json' });
-    if (!this.authed(req)) return this.send(res, 401, { error: 'Missing or wrong key. Read it from ~/HearthAI/connect.json.' });
+    const mine = await this.fromHearthDevice(req);
+    // keyless: true tells a Command Center on another of his devices that it can connect with no key (added field).
+    if (u.pathname === '/v1/hello') return this.send(res, 200, { app: 'hearth-ai', name: this.mind.state.name, version: this.o.version || '', auth: mine ? 'none: your device on the Hearth network' : 'Bearer token from ~/HearthAI/connect.json', keyless: mine, hearth: this.hearth.address ? { address: this.hearth.address, host: this.hearth.host } : null });
+    if (!mine && !this.authed(req)) return this.send(res, 401, { error: 'Missing or wrong key. Read it from ~/HearthAI/connect.json.' });
     // Hearth OS Server mode (on this PC only) can put her to sleep: the owner's "Put her to sleep" on his dashboard.
     const local = /^(::1|127\.|::ffff:127\.)/.test(String(req.socket.remoteAddress || ''));
     if (req.method === 'POST' && u.pathname === '/v1/sleep') {

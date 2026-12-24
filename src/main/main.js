@@ -337,7 +337,7 @@ function setupIpc() {
     const v = settings.get();
     if (patch && 'autostart' in patch) setAutostart(v.autostart);
     if (patch && patch.avatar && patch.avatar.places) createBuddy();
-    if (patch && ('allowCommandCenter' in patch || 'allowLanConnections' in patch)) link.start();
+    if (patch && ('allowCommandCenter' in patch || 'allowLanConnections' in patch || 'allowHearthNetwork' in patch)) link.start();
     if (before.thinkEverySeconds !== v.thinkEverySeconds) mind.start();
     mind.emit('update');
     return v;
