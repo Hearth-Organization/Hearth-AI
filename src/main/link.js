@@ -1,12 +1,15 @@
 'use strict';
-// Ithil's door for the Hearth AI Command Center. A small local HTTP API with
-// a secret key. The Command Center reads the key from ~/HearthAI/connect.json
-// (same PC), or you paste it in (another device, only if you allow it).
+// Ithil's door for the Hearth AI Command Center and every other Hearth app. A small local HTTP API with
+// a secret key. An app on the same PC reads the key from ~/HearthAI/connect.json; on another device
+// it needs no key over the Hearth network, or you paste it in (your home network, only if you allow it).
+// For app makers: docs/apps.md. Her rules (mind/rules.js, core/gate.js) hold whoever asks.
 // Dec 11, 2026 (the owner: "Ithil ai command center ect, all need to just auto connect"): his own devices on the
 // Hearth network (Hearth Link, 10.77.0.0/16 on hearth0, src/main/hearthnet.js) reach her with no key and no setup.
 // She also listens on her Hearth network address (only his own paired devices can reach it), and a request that
 // arrives there from one of the devices Hearth Link lists as his is let in without the key. Everyone else still
-// needs the key. "Let my devices on the Hearth network connect" (allowHearthNetwork) turns this off.
+// needs the key. Dec 24, 2026 (the owner: "yes every app can reach her thru the hearth network"): not only the Command
+// Center, any Hearth app on those devices. A keyless request must say who's asking (X-Client) and be made to her Hearth
+// network name or address: a web page open in a browser on one of his devices can do neither. "Let my devices on the Hearth network connect" (allowHearthNetwork) turns this off.
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -14,6 +17,7 @@ const crypto = require('crypto');
 
 const PORT = 47860;
 const HEARTH_CHECK_MS = 60 * 1000;
+const clean = (v) => String(v || '').replace(/[^\x20-\x7e]/g, '').trim().slice(0, 60);
 const bare = (a) => String(a || '').replace(/^::ffff:/i, '');
 
 class Link {
@@ -24,6 +28,7 @@ class Link {
     this.o = o || {};
     this.server = null;
     this.clients = new Set(); // live event streams
+    this.apps = new Map();    // other Hearth apps (X-App) -> when they last asked
     this.lastSeen = 0;
     this.lastClient = null;
     this.listening = false;
@@ -54,13 +59,19 @@ class Link {
     } catch (e) { this.fileError = 'Her key file couldn’t be saved, so the Command Center can’t read the key'; try { fs.rmSync(tmp, { force: true }); } catch (_) {} }
   }
   newKey() { this.token = crypto.randomBytes(24).toString('hex'); this.writeFile(); return this.token; }
-  connected() { return Date.now() - this.lastSeen < 90000 || this.clients.size > 0; }
+  // The Command Center's own state; other Hearth apps are in appsNow(), so one of them never shows as it.
+  connected() { return Date.now() - this.lastSeen < 90000 || [...this.clients].some((c) => !c._app); }
+  appsNow() {
+    const now = Date.now(), out = new Set([...this.clients].map((c) => c._app).filter(Boolean));
+    for (const [name, at] of this.apps) { if (now - at < 90000) out.add(name); else this.apps.delete(name); }
+    return [...out];
+  }
   view() {
     const st = this.settings.get();
     return {
       // Is her door really open? `error` says in plain words why not.
       open: this.listening, error: this.error || this.fileError || '',
-      enabled: st.allowCommandCenter !== false, connected: this.connected(), client: this.lastClient, port: this.port, lan: !!st.allowLanConnections, keyFile: this.file,
+      enabled: st.allowCommandCenter !== false, connected: this.connected(), client: this.lastClient, apps: this.appsNow(), port: this.port, lan: !!st.allowLanConnections, keyFile: this.file,
       // The Hearth network as it is now: { allowed, on, address, host, listening, missing }.
       hearth: { allowed: st.allowHearthNetwork !== false, on: Boolean(this.hearth.address), address: this.hearth.address, host: this.hearth.host, devices: this.hearth.peers.size, listening: Boolean(this.hearthServer) || Boolean(st.allowLanConnections && this.server && this.hearth.address), missing: this.hearth.missing },
     };
@@ -114,6 +125,14 @@ class Link {
     if (!this.net.isHearthV4(remote) || !this.hearth.address || local !== this.hearth.address) return false;
     if (!this.hearth.peers.has(remote) && Date.now() - this.hearth.checkedAt > 10000) await this.refreshHearth();
     return this.hearth.peers.has(remote) && local === this.hearth.address;
+  }
+
+  // A web page can't set X-Client on a request to another address without asking first (and she never says yes), and
+  // one that points its own name at her address still sends that name as the Host.
+  saysWho(req) {
+    let host = '';
+    try { host = new URL('http://' + String(req.headers.host || '')).hostname; } catch (_) {}
+    return Boolean(clean(req.headers['x-client'])) && (this.net.isHearthV4(host) || this.net.isHearthName(host));
   }
 
   start() {
@@ -212,6 +231,7 @@ class Link {
     // keyless: true tells a Command Center on another of his devices that it can connect with no key (added field).
     if (u.pathname === '/v1/hello') return this.send(res, 200, { app: 'hearth-ai', name: this.mind.state.name, version: this.o.version || '', auth: mine ? 'none: your device on the Hearth network' : 'Bearer token from ~/HearthAI/connect.json', keyless: mine, hearth: this.hearth.address ? { address: this.hearth.address, host: this.hearth.host } : null });
     if (!mine && !this.authed(req)) return this.send(res, 401, { error: 'Missing or wrong key. Read it from ~/HearthAI/connect.json.' });
+    if (mine && !this.authed(req) && !this.saysWho(req)) return this.send(res, 400, { error: 'Say which app is asking (the X-Client header), and ask at her Hearth network name or address.' });
     // Hearth OS Server mode (on this PC only) can put her to sleep: the owner's "Put her to sleep" on his dashboard.
     const local = /^(::1|127\.|::ffff:127\.)/.test(String(req.socket.remoteAddress || ''));
     if (req.method === 'POST' && u.pathname === '/v1/sleep') {
@@ -221,18 +241,20 @@ class Link {
       this.mind.sleep();
       return this.send(res, 200, { ok: true });
     }
-    this.noteClient(String(req.headers['x-client'] || 'AI Command Center'), req.socket.remoteAddress);
+    const app = clean(req.headers['x-app']) || null; // another Hearth app; the Command Center doesn't send it
+    this.noteClient(app || String(req.headers['x-client'] || 'AI Command Center'), req.socket.remoteAddress);
     const st = this.settings.get();
-    if (st.allowCommandCenter === false) return this.send(res, 403, { error: 'He turned off Command Center connections.' });
-    this.lastSeen = Date.now();
-    this.lastClient = String(req.headers['x-client'] || 'AI Command Center').slice(0, 60);
-    const from = this.lastClient;
+    if (st.allowCommandCenter === false) return this.send(res, 403, { error: 'He turned off connections from the Command Center and other Hearth apps.' });
+    const from = String(req.headers['x-client'] || app || 'AI Command Center').slice(0, 60);
+    if (app) { if (this.apps.size < 50 || this.apps.has(app)) this.apps.set(app, Date.now()); }
+    else { this.lastSeen = Date.now(); this.lastClient = from; }
 
     if (req.method === 'GET' && u.pathname === '/v1/status') return this.send(res, 200, this.status());
 
     if (req.method === 'GET' && u.pathname === '/v1/events') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
       res.write('event: status\ndata: ' + JSON.stringify(this.status()) + '\n\n');
+      res._app = app;
       this.clients.add(res);
       this.mind.emit('update');
       req.on('close', () => { this.clients.delete(res); this.mind.emit('update'); });
@@ -244,7 +266,7 @@ class Link {
       if (!b.text) return this.send(res, 400, { error: 'text is required' });
       // Hearth OS Server mode on this PC talks for him (his own words), not as a teammate.
       const who = local && from === 'Hearth Server mode' ? null : (b.from || from);
-      const msg = await this.mind.talk(b.text, { from: who, via: 'command-center' });
+      const msg = await this.mind.talk(b.text, { from: who, app, via: 'command-center' });
       return this.send(res, 200, { reply: msg.text, mood: this.mind.state.current.mood, error: !!msg.error });
     }
 

@@ -307,8 +307,8 @@ const shells = {
     <div class="set-row"><div class="l"><span>Version</span><span data-part="version"></span></div><div class="btns"><span class="muted14" data-part="updstate"></span><span data-part="updbtn"></span></div></div>
     <div class="set-row"><div class="l"><span>Her files</span><span>Memories, dreams, backups and training data</span></div><button type="button" class="btn sm" data-act="opendata">Open folder</button></div>
   </section>
-  <section class="card" aria-label="AI Command Center"><div class="rowc" style="gap:12px"><h2>AI Command Center</h2><span class="muted14" data-part="linkstate"></span></div>
-    <div class="set-row"><div class="l"><span>Let the Command Center connect</span><span>Her team lead can talk to her and hand her tasks. Her rules still apply.</span></div><input type="checkbox" data-set="allowCommandCenter" style="width:22px;height:22px;accent-color:var(--sage)"></div>
+  <section class="card" aria-label="AI Command Center"><div class="rowc" style="gap:12px"><h2>AI Command Center</h2><span class="muted14" data-part="linkstate"></span><span class="muted14" data-part="linkapps"></span></div>
+    <div class="set-row"><div class="l"><span>Let the Command Center connect</span><span>And your other Hearth apps. They can talk to her and hand her tasks. Her rules still apply.</span></div><input type="checkbox" data-set="allowCommandCenter" style="width:22px;height:22px;accent-color:var(--sage)"></div>
     <div class="set-row"><div class="l"><span>Let my devices on the Hearth network connect</span><span data-part="hearthnet"></span></div><input type="checkbox" data-set="allowHearthNetwork" style="width:22px;height:22px;accent-color:var(--sage)"></div>
     <div class="set-row"><div class="l"><span>Allow connections from my home network</span><span>With the key below. Off means only this PC and your Hearth network devices can reach her</span></div><input type="checkbox" data-set="allowLanConnections" style="width:22px;height:22px;accent-color:var(--sage)"></div>
     <div class="set-row"><div class="l"><span>Connection key</span><span data-part="linkfile"></span></div><div class="btns"><button type="button" class="btn sm" data-act="linkfile">Show key file</button><button type="button" class="btn sm warn" data-act="linkkey">Make a new key</button></div></div>
@@ -351,7 +351,7 @@ const parts = {
           lastDay = day;
         }
         lastAt = m.at;
-        if (m.role === 'you') out += m.from ? '<div class="me" style="background:#2a2f3a"><div style="font-size:12px;color:var(--muted);margin-bottom:4px">From ' + esc(m.from) + ' \u00b7 AI Command Center</div>' + esc(m.text) + '</div>' : '<div class="me">' + esc(m.text) + '</div>';
+        if (m.role === 'you') out += m.from ? '<div class="me" style="background:#2a2f3a"><div style="font-size:12px;color:var(--muted);margin-bottom:4px">From ' + esc(m.from) + ' \u00b7 ' + esc(m.app || 'AI Command Center') + '</div>' + esc(m.text) + '</div>' : '<div class="me">' + esc(m.text) + '</div>';
         else out += '<div class="her">' + (m.thinking ? '<details><summary>What she was thinking before she answered</summary><p>' + esc(m.thinking) + '</p></details>' : '') +
           '<div class="bubble">' + esc(m.text) + '</div><button type="button" class="btn sm speak" data-act="speak" data-id="' + esc(m.id) + '" aria-label="Hear her say this">' + ICON_PLAY + '</button></div>';
       }
@@ -538,9 +538,10 @@ const parts = {
   },
   settings: {
     gen: (s) => esc(s.brain.generation),
+    linkapps: (s) => (s.link && (s.link.apps || []).length ? 'Also using her now: ' + s.link.apps.map(esc).join(', ') : ''),
     linkstate: (s) => (!s.link ? '' : !s.link.enabled ? 'Off' : s.link.connected ? 'Connected \u00b7 ' + esc(s.link.client || '') : s.link.error ? esc(s.link.error) + '. <button type="button" class="btn sm" data-act="linkretry">Try again</button>' : s.link.open ? 'Waiting for it on port ' + s.link.port : 'Opening her door…'),
     // The Hearth network as it is right now (Hearth Link asked every minute), never a saved guess.
-    hearthnet: (s) => { const h = s.link && s.link.hearth; if (!h) return ''; if (!h.allowed) return 'Off: your other devices need the key'; if (!h.on) return esc(h.missing || 'The Hearth network is off on this PC') + '. She connects by herself once it\'s on'; return 'They connect by themselves, no key needed \u00b7 ' + esc(h.host || h.address) + (h.devices ? ' \u00b7 ' + h.devices + ' of your devices' : ''); },
+    hearthnet: (s) => { const h = s.link && s.link.hearth; if (!h) return ''; if (!h.allowed) return 'Off: your other devices need the key'; if (!h.on) return esc(h.missing || 'The Hearth network is off on this PC') + '. She connects by herself once it\'s on'; return 'Every Hearth app on them can reach her, no key needed \u00b7 ' + esc(h.host || h.address) + (h.devices ? ' \u00b7 ' + h.devices + ' of your devices' : ''); },
     linkfile: (s) => (s.link ? esc(s.link.keyFile.replace(/^\/home\/[^/]+/, '~')) + ' \u00b7 the Command Center reads it from there' : ''),
     lineagenote: (s) => (s.growth ? esc(s.growth.nextNote) : ''),
     growstatus: (s) => {

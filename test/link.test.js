@@ -163,3 +163,87 @@ test('Hearth network: a new setting, on by default, and his saved settings stay 
   const fresh = new Settings(new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'ithil-set2-'))));
   assert.equal(fresh.get().allowHearthNetwork, true);
 });
+
+// Dec 24, 2026 (the owner: "yes every app can reach her thru the hearth network"). 127.0.0.2 stands in for hearth0's
+// address and 127.0.0.1 for his other device, so real requests go the whole way through her door.
+async function overHearth(peers) {
+  const s = await setup();
+  const real = require('../src/main/hearthnet');
+  s.link.net = { ...real, isHearthV4: (a) => a === '127.0.0.1' || a === '127.0.0.2', netStatus: async () => ({ on: true, running: true, address: '127.0.0.2', host: 'chris-hearth.hearth', peers: peers.map((address) => ({ id: address, name: address, host: '', address, connected: true, relay: false })) }) };
+  await s.link.refreshHearth();
+  await new Promise((r) => setTimeout(r, 100));
+  const ask = (method, p, headers, body) => new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.2', port: s.link.port, localAddress: '127.0.0.1', method, path: '/v1' + p, headers }, (res) => {
+      let t = ''; res.on('data', (d) => { t += d; }); res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, json: JSON.parse(t) }));
+    });
+    req.on('error', reject); req.end(body ? JSON.stringify(body) : undefined);
+  });
+  return { ...s, ask };
+}
+
+test('any Hearth app on his own device finds her, talks to her and hands her a task with no key', async () => {
+  const { link, ask, store, mind } = await overHearth(['127.0.0.1']);
+  try {
+    assert.equal((await ask('GET', '/hello', {})).json.keyless, true);
+    const app = { 'x-client': 'Hearth Notes', 'x-app': 'Hearth Notes' };
+    assert.equal((await ask('GET', '/status', app)).status, 200);
+    const prompts = [], json = mind.brain.json.bind(mind.brain);
+    mind.brain.json = (a, b, ...r) => { prompts.push(b); return json(a, b, ...r); };
+    assert.equal((await ask('POST', '/talk', app, { text: 'Good morning' })).status, 200);
+    const m = store.chat.items.find((x) => x.role === 'you');
+    assert.deepEqual([m.from, m.app], ['Hearth Notes', 'Hearth Notes'], 'kept as the app\'s, never as his own words');
+    assert.ok(prompts.some((p) => /came through Hearth Notes, one of his Hearth apps/.test(p)) && !prompts.some((p) => /an AI on his team/.test(p)));
+    assert.deepEqual(link.view().apps, ['Hearth Notes']);
+    assert.equal(link.view().connected, false, 'another app never shows as the Command Center');
+    const t = await ask('POST', '/tasks', app, { goal: 'Tidy the notes', folder: '/etc' });
+    assert.equal(t.status, 202);
+    assert.notEqual(t.json.folder, '/etc', 'only folders he allowed, whoever asks');
+    // The Command Center (no X-App) works the same way.
+    assert.equal((await ask('GET', '/status', { 'x-client': 'Team lead' })).status, 200);
+    assert.equal(link.view().connected, true);
+  } finally { link.stop(); mind.stop(); }
+});
+
+test('no key: a device Hearth Link doesn\'t list as his (family, friends) stays out', async () => {
+  const { link, ask } = await overHearth(['10.77.0.9']);
+  try {
+    assert.equal((await ask('GET', '/hello', {})).json.keyless, false);
+    for (const p of ['/status', '/events', '/avatar']) assert.equal((await ask('GET', p, { 'x-client': 'Hearth Notes', 'x-app': 'Hearth Notes' })).status, 401);
+    assert.equal((await ask('POST', '/talk', { 'x-client': 'Hearth Notes' }, { text: 'hi' })).status, 401);
+  } finally { link.stop(); }
+});
+
+test('no key: a web page open on his device can\'t use her', async () => {
+  const { link, ask, store } = await overHearth(['127.0.0.1']);
+  try {
+    // A plain form or fetch from any site: no X-Client.
+    assert.equal((await ask('POST', '/tasks', { origin: 'https://evil.example', 'content-type': 'text/plain' }, { goal: 'x' })).status, 400);
+    // A page that first asks to send X-Client is never told yes.
+    const pre = await ask('OPTIONS', '/tasks', { origin: 'https://evil.example', 'access-control-request-method': 'POST', 'access-control-request-headers': 'x-client' });
+    assert.notEqual(Math.floor(pre.status / 100), 2);
+    assert.ok(!Object.keys(pre.headers).some((h) => h.startsWith('access-control-')));
+    // A site that points its own name at her address.
+    assert.equal((await ask('POST', '/talk', { host: 'evil.example:47860', 'x-client': 'Hearth Notes' }, { text: 'hi' })).status, 400);
+    assert.equal(store.chat.items.length, 0);
+    assert.equal(store.tasks.items.length, 0);
+  } finally { link.stop(); }
+});
+
+test('an app on another device can\'t put her to sleep or speak as him', async () => {
+  const { link, mind } = await setup();
+  const real = require('../src/main/hearthnet');
+  link.net = { ...real, netStatus: async () => ({ on: true, running: true, address: '10.77.0.2', host: 'chris-hearth.hearth', peers: [{ id: 'a', name: 'laptop', host: 'laptop.hearth', address: '10.77.0.5', connected: true }] }) };
+  // What Node hands her for a request that arrived on hearth0 (CI has no hearth0).
+  const ask = (p, body) => new Promise((resolve) => {
+    const req = require('stream').Readable.from([Buffer.from(JSON.stringify(body))]);
+    Object.assign(req, { method: 'POST', url: '/v1' + p, headers: { host: 'chris-hearth.hearth:47860', 'x-client': 'Hearth Server mode' }, socket: { remoteAddress: '10.77.0.5', localAddress: '10.77.0.2' } });
+    let code; link.handle(req, { writeHead: (c) => { code = c; }, end: (t) => resolve({ status: code, json: JSON.parse(t) }) });
+  });
+  try {
+    await link.refreshHearth();
+    assert.equal((await ask('/sleep', {})).status, 403);
+    assert.notEqual(mind.state.status, 'sleeping');
+    assert.equal((await ask('/talk', { text: 'hello from the laptop' })).status, 200);
+    assert.equal(mind.store.chat.items.find((m) => m.role === 'you').from, 'Hearth Server mode', 'only this PC\'s own Server mode speaks as him');
+  } finally { link.stop(); mind.stop(); }
+});
