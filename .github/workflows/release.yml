@@ -1,0 +1,96 @@
+name: Release
+
+# Hearth AI's releases: the .deb only (the owner uses nothing else). Runs ONLY when the owner pushes a version tag like
+# v0.6.0 (he picks every version number; nothing here picks, bumps or tags one). It builds and tests on GitHub, then makes
+# a DRAFT release with:
+#   Hearth-AI-<version>-amd64.deb
+#   SHA256SUMS.txt      the .deb's SHA-256: the in-app updater (src/main/updater-deb.js) checks every download against it
+#                       and throws away one that doesn't match
+# A draft is invisible to everyone (and to the in-app updater) until the owner presses Publish on GitHub.
+#
+# Or the owner's button, as in the AI Command Center: Actions > Release > Run workflow (branch: work). It builds the
+# version in package.json, and only when everything passed makes its tag and publishes it: pressing it is the approval.
+# It never touches a version that's already released.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: The tag must match package.json's version
+        id: ver
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          pkg="v$(node -p "require('./package.json').version")"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            if [ "$GITHUB_REF_NAME" != work ]; then echo "::error::Run it from the branch work. Nothing released."; exit 1; fi
+            if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$pkg" >/dev/null 2>&1; then
+              echo "::error::$pkg is already released. Nothing released."; exit 1
+            fi
+          elif [ "$pkg" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package.json ($pkg). Nothing released."; exit 1
+          fi
+          echo "tag=$pkg" >> "$GITHUB_OUTPUT"
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run bundle
+      - run: npx electron-builder --linux deb --x64 --publish never
+
+      - name: Check the .deb and write SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          d=$(ls dist/*.deb)
+          test "$(echo "$d" | wc -l)" = 1
+          dpkg-deb --info "$d" >/dev/null
+          (cd dist && sha256sum "$(basename "$d")") | tee dist/SHA256SUMS.txt
+          grep -qE '^[0-9a-f]{64}  .*\.deb$' dist/SHA256SUMS.txt
+
+      - name: Make the draft release with its files
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # Notes: release-notes/<tag>.md if there is one (what's new), else a short line.
+          old=$(gh api "repos/$REPO/releases?per_page=50" --jq ".[] | select(.draft and .tag_name==\"$TAG\") | .id")
+          if [ -f "release-notes/$TAG.md" ]; then cp "release-notes/$TAG.md" notes.md
+          elif [ -n "$old" ]; then gh api "repos/$REPO/releases/$(echo "$old" | head -1)" --jq .body > notes.md
+          else echo "Hearth AI ${TAG#v}" > notes.md; fi
+          { printf '\nSHA-256:\n'; sed 's/^/    /' dist/SHA256SUMS.txt; } >> notes.md
+          # An earlier unpublished draft for this tag is replaced (drafts are private).
+          for id in $old; do gh api -X DELETE "repos/$REPO/releases/$id"; done
+          rel=$(jq -n --arg tag "$TAG" --arg sha "$GITHUB_SHA" --arg name "Hearth AI ${TAG#v}" --rawfile body notes.md \
+            '{tag_name:$tag, target_commitish:$sha, name:$name, body:$body, draft:true, prerelease:false}' \
+            | gh api -X POST "repos/$REPO/releases" --input - --jq .id)
+          for f in dist/*.deb dist/SHA256SUMS.txt; do
+            curl -sSf -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" \
+              --data-binary @"$f" "https://uploads.github.com/repos/$REPO/releases/$rel/assets?name=$(basename "$f")" > /dev/null
+            echo "uploaded $(basename "$f")"
+          done
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            # every file is up: now it goes out (never half a release)
+            gh api -X PATCH "repos/$REPO/releases/$rel" -F draft=false -f make_latest=true > /dev/null
+            echo "::notice::Hearth AI ${TAG#v} is released. Her app and the Hearth Store offer it."
+          else
+            echo "::notice::Draft $TAG is ready. Press Publish on GitHub to release it (her app then offers it)."
+          fi
