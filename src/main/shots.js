@@ -6,7 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const SCREENS = ['talk', 'avatar', 'mind', 'memory', 'mood', 'journal', 'gate', 'tests', 'settings'];
+const SCREENS = ['cabin', 'cabinset', 'talk', 'avatar', 'mind', 'memory', 'mood', 'journal', 'gate', 'tests', 'settings'];
 
 // Runs in the page: what sticks out or is cut off.
 const AUDIT = `(() => {
@@ -33,6 +33,44 @@ const AUDIT = `(() => {
   return out.slice(0, 40);
 })()`;
 
+// Her cabin like the approved boards (docs/mockups/ithil-cabin): her real planner run through a day on a pretend clock.
+const SCENES = [
+  ['1-reading-real-ember', [17, 48], 'ember', 'real', { says: 'This chapter has a night train in it. You’d like it.' }], ['2-reading-anime-ember', [17, 48], 'ember', 'anime'],
+  ['3-fire-real-moon', [19, 25], 'moon', 'real'], ['4-morning-anime-moon', [8, 21], 'moon', 'anime', { greet: true, says: 'It snowed on the lake again. Good morning!' }],
+  ['6-sleep-real', [2, 10], 'ember', 'real', { asleep: true, follow: true }], ['6-cook-real', [7, 12], 'ember', 'real', { follow: true }], ['6-desk-real', [10, 40], 'ember', 'real', { job: true, follow: true }],
+  ['6-window-real', [17, 6], 'ember', 'real', { follow: true }], ['6-fire-real', [19, 25], 'ember', 'real', { follow: true }], ['6-read-real', [22, 20], 'ember', 'real', { follow: true }],
+  ['7-sleep-anime', [2, 10], 'moon', 'anime', { asleep: true, follow: true }], ['7-cook-anime', [7, 12], 'moon', 'anime', { follow: true }], ['7-desk-anime', [10, 40], 'moon', 'anime', { job: true, follow: true }],
+  ['8-talking-real', [18, 2], 'ember', 'real', { talk: true }], ['9-talking-anime', [18, 2], 'moon', 'anime', { talk: true }], ['day-real', [13, 0], 'ember', 'real'], ['while-playing', [18, 2], 'ember', 'real', { playing: true }],
+];
+async function cabinScenes({ win, mind, settings, pushUpdate, wait, shot, found }) {
+  const js = (c) => win.webContents.executeJavaScript(c), { Day } = require('./core/day');
+  mind.stop(); const real = mind.now, chat = mind.store.chat.items.slice(), d = new Date(); let t = Date.now(); mind.now = () => t;
+  win.setContentSize(1280, 800); win.webContents.send('navigate', 'cabin');
+  for (const [name, [h, m], look, style, x = {}] of SCENES) {
+    const end = new Date(d.getFullYear(), d.getMonth(), d.getDate(), h, m).getTime();
+    settings.setByUser({ sleepTime: '23:00', cabin: { look, style, choose: false, comeOver: true, wakeTime: '07:00' } });
+    mind.store.chat.items.splice(0, mind.store.chat.items.length); mind.day = new Day(null);
+    Object.assign(mind.state, { status: 'awake', statusDetail: 'thinking', talkingUntil: 0, currentFree: null, activeTaskId: null, pausedByHim: false }); mind.state.current.mood = 'content';
+    // Her day up to this minute, five minutes at a time, by her own rules.
+    const from = Math.min(end, new Date(d.getFullYear(), d.getMonth(), d.getDate(), h < 7 ? h - 1 : 7, 0).getTime());
+    if (x.asleep) Object.assign(mind.state, { status: 'sleeping', statusDetail: 'dreaming' });
+    for (t = from; t < end; t += 5 * 60000) mind.updateDay();
+    if (x.job) { t = end - 25 * 60000; const job = { id: 'job-' + name, at: t, title: 'Sort the new bug reports', by: 'you', status: 'working', steps: [] }; mind.store.tasks.items.push(job); mind.state.activeTaskId = job.id; mind.updateDay(); }
+    t = end;
+    if (x.greet) mind.heLooked();
+    if (x.says) mind.store.chat.items.push({ id: 's-' + name, at: end - 60000, role: 'ithil', text: x.says, unprompted: true });
+    if (x.talk) { ['you|Hey Ithil, you up?', 'ithil|Hi! The snow stopped. Want to hear what I got done today?', 'you|In a minute. How’s the PC?', 'ithil|Cool and quiet. Processor 104°F, graphics card 97°F.'].forEach((l, i) => mind.store.chat.items.push({ id: 'k' + i + name, at: end - (4 - i) * 30000, role: l.split('|')[0], text: l.split('|')[1] })); mind.state.talkingUntil = end + 5 * 60000; }
+    if (x.playing) mind.setStatus('resting', 'resting while the GPU is busy');
+    pushUpdate(); await wait(900);
+    await js('NxCabin.st.follow = ' + !!x.follow + '; refresh()');
+    if (!x.playing) for (let i = 0; i < 60; i++) { if (await js('(() => { const r = NxCabin.st.room; if (!r || !r.ready() || r.path || r.fly) return false; r._shot = r._shot || r.pictures; return r.pictures > r._shot + 2; })()')) break; await wait(500); }
+    await wait(700); await js('if (NxCabin.st.room) NxCabin.st.room._shot = 0'); await shot('cabin-' + name);
+    found.scenes = (found.scenes || []).concat([[name, await js('document.querySelector(".cb-now").innerText.replace(/\\n/g, " / ")')]]);
+  }
+  mind.now = real; mind.store.chat.items.splice(0, mind.store.chat.items.length, ...chat);
+  Object.assign(mind.state, { status: 'awake', statusDetail: 'thinking', talkingUntil: 0, activeTaskId: null });
+}
+
 async function takeShots(dir, o) {
   fs.mkdirSync(dir, { recursive: true });
   const { app, mind, store, brain, status, checkServices, pushUpdate } = o, win = o.win();
@@ -57,10 +95,16 @@ async function takeShots(dir, o) {
     } else await mind.talk('Hey, are you there?');
     win.show();
     await wait(3000);
+    if (process.env.HEARTH_AI_SHOTS_ONLY === 'cabin') {
+      found.only = 'cabin';
+      await cabinScenes({ win, mind, settings: mind.settings, pushUpdate, wait, shot, found });
+      win.webContents.send('navigate', 'cabinset'); mind.settings.setByUser({ sleepTime: '06:10', cabin: { look: 'ember', style: 'real', choose: true, wakeTime: '' } }); pushUpdate(); await wait(1500); await shot('cabin-12-settings');
+      fs.writeFileSync(path.join(dir, 'findings-' + at + '.json'), JSON.stringify(found, null, 2)); o.quit(); return;
+    }
     for (const sc of SCREENS) {
       win.webContents.send('navigate', sc);
-      await wait(sc === 'avatar' || sc === 'talk' ? 5000 : 1500);
-      if (tall) {
+      await wait(sc === 'cabin' ? 9000 : sc === 'avatar' || sc === 'talk' ? 5000 : 1500);
+      if (tall && sc !== 'cabin') {
         const h = await win.webContents.executeJavaScript('(() => { const c = document.getElementById("content"); return Math.max(c.scrollHeight + 80, 960); })()');
         win.setContentSize(1440, Math.min(h, 2600));
         await wait(600);
@@ -84,9 +128,18 @@ async function takeShots(dir, o) {
       win.webContents.send('navigate', 'talk');
       await wait(1500);
       found.light.inView = await cpu(6000);
+      // Her cabin: how many pictures a second at rest and while the camera moves, what one costs, and none when hidden or while he plays.
+      const js = (c) => win.webContents.executeJavaScript(c), rate = async (ms) => { const a = await js('NxCabin.st.room ? NxCabin.st.room.pictures : -1'); await wait(ms); const b = await js('NxCabin.st.room ? NxCabin.st.room.pictures : -1'); return a < 0 || b < 0 ? null : Math.round((b - a) / ms * 10000) / 10; };
+      win.webContents.send('navigate', 'cabin'); await wait(8000);
+      const cab = found.light.cabin = { atRest: await rate(6000), oneCosts: await js('NxCabin.cost()') };
+      cab.atRestCpu = await cpu(5000);
+      cab.moving = await js('(async () => { const r = NxCabin.st.room; if (!r) return null; const a = r.pictures, t = performance.now(); while (performance.now() - t < 5000) { r.near = performance.now(); r.wake(); await new Promise((ok) => setTimeout(ok, 50)); } return Math.round((r.pictures - a) / 5 * 10) / 10; })()');
+      cab.pictureMs = await js('(() => { const r = NxCabin.st.room; if (!r) return null; const t = performance.now(); for (let i = 0; i < 5; i++) { r.last = performance.now(); r.frame(performance.now()); } const g = r.r.getContext(), px = new Uint8Array(4); g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px); return Math.round((performance.now() - t) / 5); })()');
+      win.hide(); pushUpdate(); await wait(1500); cab.hidden = await rate(4000); win.show(); pushUpdate(); await wait(2500);
       const playing = mind.playing;   // a game, as far as she can tell (else her next look at the GPU wakes her)
       mind.playing = async () => ({ gaming: true, apps: ['a game'] });
       mind.setStatus('resting', 'resting while the GPU is busy'); pushUpdate(); await wait(2500);
+      cab.whilePlaying = await js('({ drawn: !!NxCabin.st.room, canvases: document.querySelectorAll("#cabin canvas").length })');
       found.light.whilePlaying = await cpu(8000);
       found.light.statusThen = mind.state.status;
       mind.playing = playing;
@@ -99,4 +152,4 @@ async function takeShots(dir, o) {
   o.quit();
 }
 
-module.exports = { takeShots, AUDIT, SCREENS };
+module.exports = { takeShots, AUDIT, SCREENS, SCENES };

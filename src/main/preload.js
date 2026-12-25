@@ -57,6 +57,8 @@ contextBridge.exposeInMainWorld('hearth', {
   openMade: call('open:workspace'),
   openData: call('open:data'),
   showWindow: call('window:show'),
+  // Her cabin's shapes and light (src/renderer/cabin/room.bin.gz, unpacked)
+  cabinRoom: call('cabin:room'),
   // 0.6
   signedApply: call('signed:apply'),
   memlogAct: call('memlog:act'),

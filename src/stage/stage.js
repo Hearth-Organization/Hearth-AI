@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
+import { Room, can3d } from './room.js';
 import * as PIXI from 'pixi.js';
 import { install as installUnsafeEval } from '@pixi/unsafe-eval';
 installUnsafeEval(PIXI);
@@ -421,6 +422,36 @@ class Live2dStage extends Base {
     if (this.app) { this.app.destroy(true, { children: true }); }
   }
 }
+
+// Her 3D body for the cabin (src/stage/room.js poses it): a VRM, or a plain glTF model.
+async function loadRoomModel(url) {
+  const loader = new GLTFLoader();
+  loader.register((parser) => new VRMLoaderPlugin(parser));
+  const gltf = await loader.loadAsync(url), vrm = gltf.userData.vrm, root = new THREE.Group(), v = new THREE.Vector3();
+  const dispose = () => VRMUtils.deepDispose(root);
+  if (!vrm) {
+    const box = new THREE.Box3().setFromObject(gltf.scene), size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3()), k = 1.6 / Math.max(size.y, size.x, 0.01);
+    gltf.scene.scale.setScalar(k); gltf.scene.position.set(-c.x * k, -box.min.y * k, -c.z * k); root.add(gltf.scene);
+    return { scene: root, vrm: null, height: 1.6, hips: 0.85, update() {}, dispose };
+  }
+  VRMUtils.removeUnnecessaryVertices(gltf.scene); VRMUtils.rotateVRM0(vrm);
+  vrm.scene.traverse((o) => { o.frustumCulled = false; }); root.add(vrm.scene); vrm.update(0); root.updateMatrixWorld(true);
+  const y = (n) => { const b = vrm.humanoid.getNormalizedBoneNode(n); return b ? b.getWorldPosition(v).y : 0; };
+  let blink = 2;
+  return { scene: root, vrm, height: (y('head') || 1.4) + 0.2, hips: y('hips') || 0.9, dispose,
+    update(dt, o) {
+      const em = vrm.expressionManager;
+      if (em) {
+        const face = parseFace(DEFAULT_FACES[o.mood]); for (const n of Object.keys(em.expressionMap || {})) if (!VISEMES.includes(n) && n !== 'blink') { const w = face.find((f) => f[0] === n); em.setValue(n, lerp(em.getValue(n) || 0, w && !o.asleep ? w[1] : 0, 1 - Math.pow(0.05, dt))); }
+        blink -= dt; if (blink < -0.16) blink = 2 + Math.random() * 4; em.setValue('blink', o.asleep ? 1 : blink < 0 ? Math.sin(-blink / 0.16 * Math.PI) : 0);
+        for (const n of VISEMES) em.setValue(n, n === o.viseme ? o.level : 0);
+      }
+      vrm.update(dt);
+      if (o.jumped && vrm.springBoneManager) { vrm.springBoneManager.reset(); vrm.update(0); }   // hair and cloth don't fly when she's put somewhere at once
+    } };
+}
+export const createRoom = (el, o) => new Room(el, { ...o, loadModel: loadRoomModel });
+export { can3d };
 
 export async function create(container, o) {
   const stage = o.kind === 'live2d' ? new Live2dStage(container, o) : new VrmStage(container, o);

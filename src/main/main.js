@@ -25,7 +25,7 @@ function coliEnv() { const e = colibriEntry(); return e && e.setupHome ? { COLI_
 function installedUncensored() { const r = modelsRoot(); try { return fs.readdirSync(r).filter((d) => fs.existsSync(path.join(r, d, 'gguf.json'))); } catch (_) { return []; } }
 const NO_COLI = 'Colibri isn’t installed on this PC yet. Get it with the button above the list, then press Refresh.';
 const folderId = (f) => path.basename(f).replace(/\.colibri$/i, '').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[^a-z0-9]+/, '').slice(0, 64) || 'imported';
-const { Body } = require('./mind/body');
+const { Body, playingNow } = require('./mind/body');
 const { Mind } = require('./mind/engine');
 const { snapshot } = require('./mind/view');
 const { restore, listBackups } = require('./mind/sleep');
@@ -54,6 +54,9 @@ let bodyExpressions = [];
 let lookForOllama = async () => {};
 // He's playing (or the GPU is someone else's): she does as little as possible.
 const resting = () => !!mind && mind.state.status === 'resting';
+// Is he playing? Her mind's own check, and Hearth's mark looked at every few seconds while her window is in view.
+let gameSeen = '';
+const playing = () => !!gameSeen || (!!mind && ((resting() && !(mind.growth && mind.growth.running)) || (mind.state.status === 'sleeping' && /waiting while you play/.test(mind.state.statusDetail))));
 const seen = (w) => !!w && !w.isDestroyed() && w.isVisible() && !w.isMinimized();
 let captureWaiters = [];
 // null: not checked yet (the screens say "checking", never a guess).
@@ -156,6 +159,8 @@ function setupMind() {
     pending = null;
     updateTray();
     pace();
+    // He just opened her window (or came back to it).
+    const looked = seen(win); if (looked && !winSeen) { mind.heLooked(); gameSeen = playingNow(); } winSeen = looked;
     // Her screens are worked out only while one of them can be seen.
     const to = [win, buddy].filter(seen);
     if (!to.length) return;
@@ -166,7 +171,7 @@ function setupMind() {
   pushUpdate = () => { if (!pending) pending = setTimeout(push, 400); };
   mind.on('update', pushUpdate);
   mind.on('thought', pushUpdate);
-  setInterval(() => { if (seen(win) || seen(buddy)) pushUpdate(); }, 5000);
+  setInterval(() => { if (!seen(win) && !seen(buddy)) return; if (seen(win)) { const g = playingNow(); if (g !== gameSeen) { gameSeen = g; pace(); } } pushUpdate(); }, 5000);
   // Are her brain and ComfyUI there? Every 30 seconds while he's looking, every 5 minutes when he isn't or he's playing.
   let checked = 0;
   setInterval(() => { if (Date.now() - checked < (seen(win) && !resting() ? 29000 : 299000)) return; checked = Date.now(); checkServices().then(pushUpdate); }, 30000);
@@ -174,14 +179,14 @@ function setupMind() {
   mind.start();
 }
 
-let pushUpdate = () => {};
+let pushUpdate = () => {}, winSeen = false;
 // Tells her windows whether they can be seen, whether she's stepping back, and his Reduce motion (renderer/pace.js).
 // The desktop buddy leaves the screen while he plays: it would sit on top of the game.
 function pace() {
   const still = hearthOs.reduceMotion();
   for (const w of [win, buddy]) if (w && !w.isDestroyed()) {
     if (w === buddy && !process.env.HEARTH_AI_SHOTS) { if (resting() && w.isVisible()) w.hide(); else if (!resting() && !w.isVisible() && w._ready) w.showInactive(); }
-    const p = { shown: seen(w), resting: resting(), still };
+    const p = { shown: seen(w), resting: resting(), still, playing: playing() };
     const key = JSON.stringify(p);
     if (w._pace !== key) { w._pace = key; w.webContents.send('pace', p); }
   }
@@ -220,6 +225,7 @@ function view() {
     engine: brain.status ? Object.assign(brain.status(), { test: status.brainTest || null, install: status.colibriInstall || null, catalog: status.colibriCatalog || null }) : null,
     hearthOs: { settings: !!hearthSettings }, notices: notices({ name: mind.state.name, engine: engineNow(), hearthSettings, checking: status.checking, pulling: status.pulling, pullError: status.pullError, modelsMissing: status.modelsMissing, chatModel: settings.get().chatModel, problems: store.problems, journal: journal ? journal.status() : { ok: false }, journalSeen: status.journalSeen, backupProblem: mind.state.backupProblem }),
     install: status.install, colibriCli: !!findColi(settings.get()),
+    cabin3d: process.env.HEARTH_AI_CABIN_3D || '',   // CI has no graphics card: draw the room anyway
     drawProgress: status.drawProgress, update: status.update, link: link ? link.view() : null, models: modelsView(), pulling: status.pulling, modelsMissing: status.modelsMissing, ttsVoices: VOICES, roster: ROSTER
   });
 }
@@ -384,6 +390,7 @@ async function openFolder(p) { fs.mkdirSync(p, { recursive: true }); const err =
 
 function setupIpc() {
   handle('snapshot', () => view());
+  handle('cabin:room', async () => { const z = await fs.promises.readFile(path.join(RENDERER, 'cabin', 'room.bin.gz')); return new Uint8Array(await new Promise((ok, no) => require('zlib').gunzip(z, (e, b) => (e ? no(e) : ok(b))))); });
   handle('talk', (_e, text, opts) => mind.talk(text, opts));
   handle('mind:pause', () => mind.pauseByUser());
   handle('mind:resume', () => mind.resumeByUser());
@@ -711,6 +718,7 @@ function setupIpc() {
   handle('window:show', (_e, screen) => showMain(screen));
 }
 
+if (process.env.HEARTH_AI_SHOTS) app.commandLine.appendSwitch('enable-unsafe-swiftshader');   // CI's pictures, without a graphics card
 app.whenReady().then(() => {
   protocol.handle('ithil', (req) => {
     const u = new URL(req.url);
@@ -754,7 +762,7 @@ process.on('uncaughtException', (e) => console.error('[main]', e && e.stack || e
 process.on('unhandledRejection', (e) => console.error('[main]', e && e.stack || e));
 
 // Started again (or from Hearth OS Server mode's "Talk to her" / "Her settings"): her window, on --screen=… if given.
-const screenArg = (argv) => { const a = (argv || []).find((x) => /^--screen=(talk|settings|mind|memory|avatar)$/.test(String(x))); return a ? a.slice(9) : null; };
+const screenArg = (argv) => { const a = (argv || []).find((x) => /^--screen=(cabin|talk|settings|mind|memory|avatar)$/.test(String(x))); return a ? a.slice(9) : null; };
 app.on('second-instance', (_e, argv) => showMain(screenArg(argv)));
 app.on('window-all-closed', (e) => { /* keep living in the tray */ });
 app.on('before-quit', () => { quitting = true; if (link) link.stop(); if (mind) mind.stop(); if (journal) journal.close(); });

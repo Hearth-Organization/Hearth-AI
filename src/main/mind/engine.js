@@ -11,6 +11,7 @@ const { Memory } = require('./memory');
 const { Tools, git } = require('./tools');
 const P = require('./prompts');
 const { Growth } = require('./growth');
+const { Day, hours, inBed, nightOf } = require('../core/day');
 
 const DRIVE_KEYS = ['curiosity', 'energy', 'confidence', 'satisfaction', 'boredom', 'frustration'];
 const TRAIT_KEYS = ['curiosity', 'caution', 'humor', 'confidence', 'independence'];
@@ -69,6 +70,7 @@ function defaultState(settings) {
     body: null,
     bodyLog: [],
     bodySeen: null,
+    day: null,
     lastBodyLook: 0
   };
 }
@@ -124,6 +126,7 @@ class Mind extends EventEmitter {
     // 0.5: new only when she has never had a state file (an unreadable one is not a new Ithil).
     this.isNew = !this.hadState;
     this.growth = new Growth(this, o.growthOpts);
+    this.day = new Day(this.state.day);   // her day in the cabin (core/day.js)
     this.brain.onExchange = (system, user, r) => this.logExchange(system, user, r);
     if (this.isNew) this.birth();
     if (this.state.restoredFrom) {
@@ -144,7 +147,18 @@ class Mind extends EventEmitter {
     this.moment('Woke up for the first time.', 'self');
     this.think_log('I just woke up for the first time. Everything is new.');
   }
-  save() { this.store.writeState('state', this.state); this.store.saveAll(); }
+  // What she's doing in her cabin, from what's really going on right now (core/day.js picks it).
+  dayInput() {
+    const s = this.state, talk = this.store.chat.items.slice(-12).reverse(), his = talk.find((m) => m.role === 'you'), hers = talk.find((m) => m.role === 'ithil');
+    const task = this.activeTask();
+    return { settings: this.settings.get(), status: s.status, detail: s.statusDetail === 'asleep' ? '' : s.statusDetail, growing: !!(this.growth && this.growth.running), needs: this.live ? this.live.needs : null, boredom: s.drives.boredom,
+      task: task ? { title: task.title, by: task.by, from: task.from } : null, free: s.currentFree ? { activity: s.currentFree.activity, kind: s.currentFree.kind } : null,
+      talk: { until: s.talkingUntil, from: his && his.from ? his.from : null, error: !!(hers && hers.error && (!his || hers.at >= his.at)) } };
+  }
+  updateDay() { const changed = this.day.update(this.now(), this.dayInput()); this.state.day = this.day.save(); return changed; }
+  // He opened the app.
+  heLooked() { const came = this.day.heLooked(this.now(), this.dayInput()); if (came) this.emit('update'); return came; }
+  save() { this.state.day = this.day ? this.day.save() : this.state.day; this.store.writeState('state', this.state); this.store.saveAll(); }
 
   // Every real answer her brain gives is saved, so a future generation of
   // her brain can learn from how she actually thinks.
@@ -226,7 +240,10 @@ class Mind extends EventEmitter {
       this.detectGap(now);
       this.state.lastBeat = now;
       if (this.live) this.live.tick(this.state.status === 'sleeping');
-      if (this.state.status === 'paused' || this.state.status === 'sleeping') { this.save(); return; }
+      // Her night's work is done but he gave her a time to get up: she stays asleep until then (and still makes way for a game).
+      const inbed = !this.sleepRun && this.state.lastSleepDate === dayKey(nightOf(now, s)) && inBed(now, s) && now >= this.state.talkingUntil;
+      if (this.state.status === 'sleeping' && !this.sleepRun && !inbed) this.wake();
+      if (this.state.status === 'paused' || (this.state.status === 'sleeping' && !inbed)) { this.save(); return; }
       // While a new brain is training, the GPU is busy growing her.
       if (this.growth && this.growth.running) { this.save(); return; }
       // While ComfyUI draws her, her brain stays unloaded so the two don't fight over VRAM.
@@ -250,6 +267,7 @@ class Mind extends EventEmitter {
         }
       }
       if (this.state.status === 'resting') { this.save(); return; }
+      if (inbed) { if (this.state.status !== 'sleeping') this.setStatus('sleeping', 'asleep'); this.save(); return; }
 
       this.driftDrives(now);
       this.gatherCandidates(now);
@@ -366,11 +384,12 @@ class Mind extends EventEmitter {
     const d = new Date(now);
     const mins = d.getHours() * 60 + d.getMinutes();
     const target = h * 60 + m;
-    if (this.state.lastSleepDate === dayKey(now)) return false;
+    const picked = hours(s).picked;
+    if (this.state.lastSleepDate === dayKey(picked ? nightOf(now, s) : now)) return false;
     if (this._sleepAgainAt && now < this._sleepAgainAt) return false;   // last try found no brain: again in half an hour
     // Don't sleep in her first hour of life.
     if (now - this.state.born < 3600000) return false;
-    return mins >= target && mins < target + 180 && now >= this.state.talkingUntil;
+    return (picked ? inBed(now, s) : mins >= target && mins < target + 180) && now >= this.state.talkingUntil;
   }
 
   activeTask() { return this.state.activeTaskId ? this.store.tasks.items.find((t) => t.id === this.state.activeTaskId) : null; }

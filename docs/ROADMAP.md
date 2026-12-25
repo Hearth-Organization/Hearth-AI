@@ -2,6 +2,14 @@
 
 The owner picks every version number; items here wait for his.
 
+## Next (no number yet: the owner picks it)
+
+- [ ] Ithil's living cabin (the owner, Dec 24, 2026, about the 12 boards: "Looks great"): the app's first page is her
+  room, and she's really doing what it shows. Every part, built or not: `docs/mockups/checklists/ithil-cabin.md`.
+  Built (needs testing on a device): the page, the 3D room in both styles, her day from the clock, her needs and her real
+  jobs, talking to her there, Settings › Her cabin. Not built: her new body, the small desktop window, the cooler screen,
+  the camera.
+
 ## 1.18.1 (the owner's number, Dec 24, 2026; not released yet)
 
 - [x] Every Hearth app on his own devices can use her with no key, not only the Command Center (the owner, Dec 24, 2026:

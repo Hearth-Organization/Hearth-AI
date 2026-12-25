@@ -37,6 +37,8 @@ const DEFAULTS = {
   pushBranch: '',
   protectedPaths: '',
   ownerVersion: '',
+  // Her cabin (docs/mockups/ithil-cabin). wakeTime empty: she's up when her night's work is done, as before.
+  cabin: { firstPage: true, look: 'ember', style: 'real', outside: 'real', wakeTime: '', choose: true, comeOver: true, sounds: false, fps: 30, motion: 'hearth', stopWhenPlaying: true },
   senses: { hardware: true, time: true, hearing: true, sight: false, presence: false, body: true },
   avatar: {
     bodyType: 'vrm',
@@ -83,6 +85,12 @@ function tidy(patch) {
     if (!(k in out)) continue;
     const n = out[k] === '' || out[k] == null ? NaN : Number(out[k]);
     if (Number.isFinite(n)) out[k] = Math.max(LIMITS[k][0], Math.min(LIMITS[k][1], Math.round(n))); else delete out[k];
+  }
+  if ('cabin' in out) {
+    const c = isMap(out.cabin) ? Object.assign({}, out.cabin) : {}, one = { look: ['ember', 'moon'], style: ['real', 'anime'], outside: ['real', 'morning', 'day', 'evening', 'night'], fps: [15, 30, 60], motion: ['hearth', 'less'] };
+    if ('fps' in c) c.fps = Number(c.fps);
+    for (const k of Object.keys(c)) if (!(k in DEFAULTS.cabin) || (one[k] ? !one[k].includes(c[k]) : k === 'wakeTime' ? !/^(([01]?\d|2[0-3]):[0-5]\d)?$/.test(String(c[k])) : typeof c[k] !== 'boolean')) delete c[k];
+    out.cabin = c;
   }
   if ('sleepTime' in out && !/^([01]?\d|2[0-3]):[0-5]\d$/.test(String(out.sleepTime))) delete out.sleepTime;
   return out;

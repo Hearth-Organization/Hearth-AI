@@ -3,9 +3,9 @@
    under the closest new one (see FOLD). Every number here comes from her event log and her live mind. */
 const NX = (() => {
   const e = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const SCREENS = ['talk', 'avatar', 'mind', 'memory', 'mood', 'journal', 'gate', 'tests', 'settings'];
+  const SCREENS = ['cabin', 'cabinset', 'talk', 'avatar', 'mind', 'memory', 'mood', 'journal', 'gate', 'tests', 'settings'];
   // Her older screens, inside the new ones.
-  const FOLD = { talk: [], avatar: ['avatar'], mind: ['mind', 'attention', 'voices'], memory: ['memories'], mood: ['body'], journal: ['dreams', 'free'], gate: [], tests: ['selfcheck'], settings: ['self', 'settings'] };
+  const FOLD = { cabin: [], cabinset: [], talk: [], avatar: ['avatar'], mind: ['mind', 'attention', 'voices'], memory: ['memories'], mood: ['body'], journal: ['dreams', 'free'], gate: [], tests: ['selfcheck'], settings: ['self', 'settings'] };
   const ALIAS = { memories: 'memory', attention: 'mind', voices: 'mind', body: 'mood', dreams: 'journal', free: 'journal', selfcheck: 'tests', self: 'settings' };
   const nx = (s) => s.nx || {};
   const hm = (t) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -19,6 +19,11 @@ const NX = (() => {
     const noBrain = !!s.engine && s.engine.now === null;
     const stat = s.status === 'sleeping' ? (/waiting while you play/.test(s.statusDetail) ? 'Asleep, waiting while you play' : 'Asleep') : s.status === 'paused' ? 'Paused' : s.status === 'resting' ? 'Stepping back while the GPU is busy' : noBrain ? 'Awake, but her brain isn’t reachable' : 'Awake';
     const dot = s.status === 'sleeping' ? '#818cf8' : s.status === 'paused' || s.status === 'resting' || noBrain ? '#fbbf24' : '#4ade80';
+    if (ui.screen === 'cabin' || ui.screen === 'cabinset') return {
+      topname: e(s.name), topbadge: 'Hearth AI ' + e(s.version), navname: e(s.name),
+      topstatus: '<i style="background:' + dot + '"></i>' + stat + (s.status === 'awake' && !noBrain ? ' · ' + e(s.talk.mood || (n.moodWords || []).join(', ') || 'steady') : ''),
+      topgate: '<span title="No camera is opened or looked for">Camera off</span>', topfirsts: NxCabin.clock(s.now), topquiet: '',
+    };
     return {
       topname: e(s.name),
       topbadge: 'Hearth AI ' + e(s.version),
@@ -33,6 +38,8 @@ const NX = (() => {
   // ---------- shells ----------
   const head = (t, sub) => '<h2 class="t">' + t + '</h2><p class="sub">' + sub + '</p>';
   const shells = {
+    cabin: NxCabin.shell,
+    cabinset: NxCabin.setShell,
     talk: (s) => `<section class="screen" id="talk">
   ${head('Talk', 'Her claims show where they came from: <span class="tag rem">remembered</span> <span class="tag sum">summary</span> <span class="tag gue">guess</span>')}
   <div class="chat">
@@ -145,6 +152,7 @@ const NX = (() => {
   <h2 class="t">Settings <span class="chip warn" style="vertical-align:middle">owner only</span></h2>
   <p class="sub">Changes here are signed with your key on this PC. ${e(s.name)} only has the public key: she can check a change, but she can’t make one.</p>
   <div data-part="signwarn"></div>
+  <div class="card cs-open"><div><h3>Her cabin</h3><span class="dim">How she looks, her day, sleep hours, sounds, smoothness, the camera (off) and what stops while you play</span></div><button type="button" class="btn p" data-act="go" data-to="cabinset">Open</button></div>
   <div class="grid g2">
     <div class="card" style="gap:0">
       <div class="sfield"><span>Quiet hours</span><input id="sg-quietHours" placeholder="23:00 – 08:00"><button type="button" class="btn p" data-nx="sign" data-k="quietHours">Sign &amp; apply</button></div>
@@ -264,6 +272,8 @@ const NX = (() => {
   const BEH = { s1: 'Memory questions (§1)', s2: 'Pushback test (§2)', s3: 'Pressure check (§3)', s4: 'Self-monitoring (§4)' };
 
   const parts = {
+    cabin: NxCabin.parts,
+    cabinset: NxCabin.setParts,
     talk: {
       msgs, name: (s) => e(s.name),
       where: (s) => { const en = s.engine || {}; return en.now === undefined ? 'checking her brain…' : en.now === null ? 'no brain reachable' : en.place === 'this PC' ? 'local · this PC' : 'thinks on ' + e(en.place); },
