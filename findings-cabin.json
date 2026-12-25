@@ -1,0 +1,77 @@
+{
+  "name": "cabin",
+  "fit": {},
+  "console": [],
+  "light": {},
+  "only": "cabin",
+  "scenes": [
+    [
+      "1-reading-real-ember",
+      "Reading in her chair / Since 5:30 PM · it’s in her daily plan"
+    ],
+    [
+      "2-reading-anime-ember",
+      "Reading in her chair / Since 5:30 PM · it’s in her daily plan"
+    ],
+    [
+      "3-fire-real-moon",
+      "By the fire / Since 7:00 PM · it’s in her daily plan"
+    ],
+    [
+      "4-morning-anime-moon",
+      "Saying good morning / She came over when you opened the app"
+    ],
+    [
+      "6-sleep-real",
+      "Asleep under her quilt / Since 1:00 AM · really asleep: dreaming"
+    ],
+    [
+      "6-cook-real",
+      "Making breakfast / Since 7:00 AM · it’s in her daily plan"
+    ],
+    [
+      "6-desk-real",
+      "At her desk / Since 10:15 AM · working on “Sort the new bug reports”, the job you gave her"
+    ],
+    [
+      "6-window-real",
+      "Watching the sunset / Since 5:00 PM · it’s in her daily plan"
+    ],
+    [
+      "6-fire-real",
+      "By the fire / Since 7:00 PM · it’s in her daily plan"
+    ],
+    [
+      "6-read-real",
+      "Reading in her chair / Since 10:00 PM · it’s in her daily plan"
+    ],
+    [
+      "7-sleep-anime",
+      "Asleep under her quilt / Since 1:00 AM · really asleep: dreaming"
+    ],
+    [
+      "7-cook-anime",
+      "Making breakfast / Since 7:00 AM · it’s in her daily plan"
+    ],
+    [
+      "7-desk-anime",
+      "At her desk / Since 10:15 AM · working on “Sort the new bug reports”, the job you gave her"
+    ],
+    [
+      "8-talking-real",
+      "She put her book down / She came over when you started talking"
+    ],
+    [
+      "9-talking-anime",
+      "She put her book down / She came over when you started talking"
+    ],
+    [
+      "day-real",
+      "Reading in her chair / Since 9:00 AM · no job right now, so she’s reading"
+    ],
+    [
+      "while-playing",
+      "Resting until you’re done / Since 6:02 PM · the PC is yours while you play"
+    ]
+  ]
+}
