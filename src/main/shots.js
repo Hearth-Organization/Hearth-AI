@@ -63,7 +63,7 @@ async function cabinScenes({ win, mind, settings, pushUpdate, wait, shot, found 
     if (x.playing) mind.setStatus('resting', 'resting while the GPU is busy');
     pushUpdate(); await wait(900);
     await js('NxCabin.st.follow = ' + !!x.follow + '; refresh()');
-    if (!x.playing) for (let i = 0; i < 60; i++) { if (await js('(() => { const r = NxCabin.st.room; if (!r || !r.ready() || r.path || r.fly) return false; r._shot = r._shot || r.pictures; return r.pictures > r._shot + 2; })()')) break; await wait(500); }
+    if (!x.playing) for (let i = 0; i < 60; i++) { if (await js('(() => { const r = NxCabin.st.room; if (!r || !r.ready() || r.path || r.fly) return false; r._shot = r._shot || r.pictures; r.wake(); return r.pictures > r._shot + 1; })()')) break; await wait(500); }
     await wait(700); await js('if (NxCabin.st.room) NxCabin.st.room._shot = 0'); await shot('cabin-' + name);
     found.scenes = (found.scenes || []).concat([[name, await js('document.querySelector(".cb-now").innerText.replace(/\\n/g, " / ")')]]);
   }

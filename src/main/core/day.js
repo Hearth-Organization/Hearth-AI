@@ -104,7 +104,7 @@ function decide(t, o) {
   if (o.status === 'resting') return is('rest', 'Resting until you’re done', 'the PC is yours while you play');
   if (o.talk && o.talk.until > t) {
     const who = o.talk.from, spot = come && !who ? 'talk' : o.here && o.here !== 'talk' && o.here !== 'greet' ? o.here : 'read';
-    if (o.talk.error) return is('talk', 'Trying to answer you', 'her brain isn’t reachable right now', spot);
+    if (o.talk.error) return is('talk', 'Couldn’t answer you', 'her brain isn’t reachable right now', spot);
     if (who) return is('talk', 'Talking with ' + short(who, 30), 'they wrote to her', spot);
     return is('talk', o.left === 'read' && come ? 'She put her book down' : 'Talking with you', come ? 'she came over when you started talking' : 'she’s answering from where she is', spot);
   }

@@ -26,8 +26,8 @@ window.NxCabin = (() => {
       <div class="cb-3d" id="cb-3d" role="img" aria-label="${e(s.name)}’s cabin"></div>
       <div class="cb-top"><div class="cb-ov cb-now" data-part="now" role="status"></div><span class="sp"></span><div class="cb-ov cb-sw" data-part="switches"></div></div>
       <div class="cb-bub" id="cb-bub" hidden></div>
-      <div class="cb-cap" data-part="caption" aria-live="polite"></div>
-      <div class="cb-bot"><div class="cb-ov cb-note" data-part="standin"></div><span class="sp"></span><div class="cb-ov cb-ctl" data-part="controls"></div></div>
+      <div class="cb-low"><div class="cb-cap" data-part="caption" aria-live="polite"></div>
+        <div class="cb-bot"><div class="cb-ov cb-note" data-part="standin"></div><span class="sp"></span><div class="cb-ov cb-ctl" data-part="controls"></div></div></div>
     </div>
     <aside class="card cb-talk" data-part="talk" aria-label="Talking now"></aside>
   </div>
@@ -42,8 +42,8 @@ window.NxCabin = (() => {
   const parts = {
     now: (s) => { const n = now(s); return '<b>' + e(n.title || 'Waking up') + '</b><span>' + (n.since && n.key !== 'greet' && n.key !== 'talk' ? 'Since ' + clock(n.since) + ' · ' + e(n.why) : e(cap(n.why || ''))) + '</span>'; },
     switches: (s) => '<span class="cb-lab">Her look</span>' + seg('Her look', 'cabin.look', LOOKS, cab(s).look) + '<span class="cb-lab">Style</span>' + seg('Style', 'cabin.style', STYLES, cab(s).style),
-    standin: (s) => { const b = body(s); return '<span title="Her look (' + (cab(s).look === 'moon' ? 'Moon' : 'Ember') + ') colors her light for now. Her new body will wear it.">' + e(b.kind === 'mesh' ? b.name + ' stands in for her' : b.kind === 'picture' ? 'Her picture stands in for her' : 'The body she has today') + ': her new body is still to come</span>'; },
-    controls: () => '<button type="button" data-cab="follow" aria-pressed="' + st.follow + '">Follow her</button><i aria-hidden="true">·</i><button type="button" data-cab="full">' + (document.fullscreenElement ? 'Leave full screen' : 'Full screen') + '</button>',
+    standin: (s) => { const b = body(s); return '<span title="' + e(b.kind === 'mesh' ? b.name + ' stands in for her. ' : b.kind === 'picture' ? 'Her picture stands in for her. ' : 'This is the body she has today. ') + 'Her look (' + (cab(s).look === 'moon' ? 'Moon' : 'Ember') + ') colors her light for now. Her new body will wear it.">' + 'Stand-in: her new body is still to come</span>'; },
+    controls: () => '<button type="button" data-cab="follow" aria-pressed="' + st.follow + '"' + ((st.can && st.can !== 'yes') || st.failed ? ' disabled title="This is a still picture, so there’s nothing to follow"' : '') + '>Follow her</button><i aria-hidden="true">·</i><button type="button" data-cab="full">' + (document.fullscreenElement ? 'Leave full screen' : 'Full screen') + '</button>',
     caption: (s) => { if (!talking(s)) return ''; if (ui.waitingReply) return '<span>…</span>'; const m = talkNow(s).reverse().find((x) => x.role === 'ithil'); return m && !m.error ? '<span>“' + e(m.text) + '”</span>' : ''; },
     talk: (s) => !talking(s) ? '' : '<h3>Talking now</h3><div class="cb-msgs">' + talkNow(s).map((m) => '<div class="cb-m ' + (m.role === 'you' ? 'me' : 'her') + (m.error ? ' err' : '') + '">' + e(m.text) + (m.error ? '<div><button type="button" class="btn" data-act="retrytalk" data-id="' + e(m.id) + '"' + (ui.waitingReply ? ' disabled title="She’s answering"' : '') + '>Try again</button></div>' : '') + '</div>').join('') + (ui.waitingReply ? '<div class="cb-m her" aria-label="She’s thinking">…</div>' : '') +
       '</div><span class="cb-foot">Everything you say here is also on the Talk page. When you’re done, she goes back to what she was doing.</span>',
@@ -95,6 +95,7 @@ window.NxCabin = (() => {
   function close() { if (st.room) { st.room.dispose(); st.room = null; } }
   function panel(mode, html) { const el = document.getElementById('cb-3d'); if (!el || (el._mode === mode && !el.querySelector('canvas'))) return; el._mode = mode; el.innerHTML = html; }
   function still(s, why) {
+    const f = document.querySelector('[data-cab="follow"]'); if (f && !f.disabled) { f.disabled = true; f.title = 'This is a still picture, so there’s nothing to follow'; }
     const k = (s.cabin && s.cabin.sky) || { from: 'day', to: 'day', mix: 0 }, pic = 'cabin/still-' + (k.mix > 0.5 ? k.to : k.from) + '-' + (cab(s).style === 'anime' ? 'anime' : 'real') + '.webp';
     panel('still ' + pic + why, '<img alt="" src="' + pic + '"><div class="cb-why cb-ov">' + e(why) + '</div>');
   }
@@ -103,6 +104,8 @@ window.NxCabin = (() => {
     const el = document.getElementById('cb-3d'), page = document.getElementById('cabin'); if (!el) return;
     if (st.room && !el.contains(st.room.cv)) close();
     page.classList.toggle('talking', talking(s)); page.classList.toggle('playing', NxPace.playing() && cab(s).stopWhenPlaying !== false);
+    const msgs = page.querySelector('.cb-msgs'); if (msgs && msgs !== st.msgs) { st.msgs = msgs; msgs.scrollTop = msgs.scrollHeight; }   // the newest words are in view
+    const day = page.querySelector('.cb-day'), nowTile = day && day.querySelector('.now'); if (nowTile && nowTile !== st.tile) { st.tile = nowTile; day.scrollLeft = nowTile.offsetLeft - day.offsetLeft - (day.clientWidth - nowTile.offsetWidth) / 2; }
     sound(s, NxPace.seen() && !NxPace.playing());
     if (NxPace.playing() && cab(s).stopWhenPlaying !== false) { close(); panel('playing', '<div class="cb-rest"><b>Resting until you’re done</b><span>Her cabin isn’t being drawn, so your game has the whole graphics card.</span></div>'); bubble(s); return; }
     if (!st.can) { st.can = window.AvatarStage && AvatarStage.can3d ? AvatarStage.can3d() : 'none'; if (st.can === 'software' && s.cabin3d === 'force') st.can = 'yes'; }
@@ -131,7 +134,9 @@ window.NxCabin = (() => {
   function place() {
     const b = document.getElementById('cb-bub'); if (!b || b.hidden || !st.room) return;
     const h = st.room.head2d(), W = st.room.w, HH = st.room.h; if (!h) { b.style.visibility = 'hidden'; return; }
-    const w = b.offsetWidth, x = Math.max(12, Math.min(W - w - 12, h[0] - 40)), y = Math.max(76, Math.min(HH - b.offsetHeight - 60, h[1] - b.offsetHeight - 16)), t = Math.round(x) + 'px,' + Math.round(y) + 'px';
+    const w = b.offsetWidth, bh = b.offsetHeight, side = h[1] - bh - 16 < 76;   // no room over her: beside her
+    const x = side ? (h[0] + 40 + w < W - 12 ? h[0] + 40 : Math.max(12, h[0] - 40 - w)) : Math.max(12, Math.min(W - w - 12, h[0] - 40)), y = Math.max(76, Math.min(HH - bh - 60, side ? h[1] - bh / 2 + 10 : h[1] - bh - 16)), t = Math.round(x) + 'px,' + Math.round(y) + 'px';
+    b.classList.toggle('beside', side);
     if (b._at !== t) { b._at = t; b.style.transform = 'translate(' + t + ')'; b.style.setProperty('--t', Math.max(12, Math.min(w - 34, h[0] - x - 10)) + 'px'); } b.style.visibility = '';
   }
 
