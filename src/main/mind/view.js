@@ -6,6 +6,7 @@ const { VOICES, ATTN, dayKey } = require('./engine');
 const { CAN, NEVER } = require('./rules');
 const { calibration, listBackups } = require('./sleep');
 const { KINDS } = require('./memory');
+const { sky } = require('../core/day');
 
 const GREEN = '#9cc9a5', AMBER = '#e0b26b', BLUE = '#8fa3c9', RED = '#e3967a';
 const EXPRESSIONS = ['Calm', 'Curious', 'Happy', 'Focused', 'Frustrated', 'Sleepy', 'Thinking'];
@@ -50,6 +51,7 @@ function fileUrl(store, abs) {
 }
 
 function snapshot(mind, extra) {
+  mind.updateDay();
   const s = mind.state, st = mind.settings.get(), store = mind.store, now = mind.now();
   const x = extra || {};
   const d = s.drives;
@@ -241,6 +243,9 @@ function snapshot(mind, extra) {
     },
 
     avatar: { settings: av, expression: expr, talking: now < s.talkingUntil, intent: s.body && (s.body.until > now || now - (s.body.gestureAt || 0) < 15000) ? s.body : null, bodyLog: (s.bodyLog || []).slice(0, 3), bodySeen: s.bodySeen, faces, portrait: exprFile(expr) || fileUrl(store, path.join(avDir, 'calm.png')), blink: fileUrl(store, path.join(avDir, 'blink.png')), talkingImg: fileUrl(store, path.join(avDir, 'talking.png')), suggestion: s.lookSuggestion, opinion: s.lookOpinion || null, drawing: !!x.drawing, comfyOk: x.comfyOk !== false },
+
+    // Her cabin: what she's really doing, her day, and the light outside.
+    cabin: { now: Object.assign({}, mind.day.now), strip: mind.day.strip(now, st), sky: sky(now, st.cabin.outside), from: mind.state.talkingUntil - 10 * 60000 },
 
     settings: st
   };

@@ -4,7 +4,7 @@
 const H = window.hearth;
 const $ = (sel, el) => (el || document).querySelector(sel);
 const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const ui = { snap: null, screen: 'talk', built: null, memFilter: 'all', memQuery: '', memList: null, editingAbout: false, recording: null, lastSpoken: null, autoSpeak: false, models: [], checkpoints: [] };
+const ui = { snap: null, screen: '', built: null, memFilter: 'all', memQuery: '', memList: null, editingAbout: false, recording: null, lastSpoken: null, autoSpeak: false, models: [], checkpoints: [] };
 
 // 0.6: the team's nine screens (nx.js); her older screens are folded inside them (NX.FOLD).
 const SCREENS = NX.SCREENS;
@@ -670,7 +670,7 @@ setInterval(() => { if (ui.snap && ui.stage && ui.stage.inst && NxPace.seen()) s
 /* ---------------- rendering ---------------- */
 function render() {
   const s = ui.snap;
-  if (!s) return;
+  if (!s || !ui.screen) return;
   const content = $('#content');
   if (ui.built !== ui.screen) {
     // The new screen first, then her older screens folded under it (their own headings and cards).
@@ -702,7 +702,7 @@ function render() {
     }
   }
   for (const b of document.querySelectorAll('#nav button[data-s]')) {
-    const cur = b.getAttribute('data-s') === ui.screen;
+    const cur = b.getAttribute('data-s') === (ui.screen === 'cabinset' ? 'settings' : ui.screen);
     b.classList.toggle('on', cur);
     if (cur && !b.hasAttribute('aria-current')) b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     if (cur) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
@@ -715,6 +715,7 @@ function render() {
   avatarLife(s);
   const v = document.getElementById('avatar-view'); if (v) v.className = 'view3d scene-' + (s.avatar.settings.scene || 'moon') + (s.avatar.settings.bodyType === 'drawn' ? ' drawn' : '');
   syncStage(s);
+  NxCabin.sync(s);
   if (on('settings')) { fillSaved(s); NX.fillSettings(s); }
   const mic = $('#mic-btn');
   if (mic) { const off = !s.settings.senses.hearing && !ui.recording; mic.disabled = off; mic.title = off ? 'Her hearing is off. Turn it on in Needs & mood › Senses' : ui.recording ? 'Stop and send' : 'Talk by voice'; }
@@ -805,11 +806,12 @@ async function speakText(text, voice) {
     const t = document.getElementById('talk-img');
     if (t) t.style.opacity = peak > 12 ? '1' : '0';
     const inst = ui.stage && ui.stage.inst;
+    if (ui.screen === 'cabin') NxCabin.speak(Math.min(1, Math.max(0, (peak - 6) / 50)), AvatarStage.visemeFromSpectrum(freq));
     if (inst) inst.speak(Math.min(1, Math.max(0, (peak - 6) / 50)), AvatarStage.visemeFromSpectrum(freq));
     if (inst && NxPace.still() && inst.pace) inst.pace.poke();
     requestAnimationFrame(tick);
   };
-  audio.onerror = audio.onended = () => { ui.speaking = false; const t = document.getElementById('talk-img'); if (t) t.style.opacity = '0'; const inst = ui.stage && ui.stage.inst; if (inst) inst.speak(0); ctx.close(); };
+  audio.onerror = audio.onended = () => { ui.speaking = false; const t = document.getElementById('talk-img'); if (t) t.style.opacity = '0'; const inst = ui.stage && ui.stage.inst; if (inst) inst.speak(0); NxCabin.speak(0); ctx.close(); };
   try { await audio.play(); } catch (e) { audio.onended(); toast('This PC couldn’t play her voice. Check its sound output, then press ▶ again.'); return; }
   tick();
 }
@@ -830,7 +832,7 @@ async function toggleMic() {
     const len = rec.chunks.reduce((a, c) => a + c.length, 0);
     const pcm = new Float32Array(len); let o = 0;
     for (const c of rec.chunks) { pcm.set(c, o); o += c.length; }
-    if (len < 8000) { toast('That was too short to hear. Press once, talk, then press again.'); return; }
+    if (len < 8000) { toast(ui.holdMic ? 'That was too short to hear. Keep the button held while you talk.' : 'That was too short to hear. Press once, talk, then press again.'); return; }
     toast('Listening to what you said…');
     const r = await H.hear(Array.from(pcm));
     if (!r.ok) { toast('She couldn’t hear that. ' + r.reason + ' Press the microphone to try again.'); return; }
@@ -860,7 +862,7 @@ async function sendTalk(text, byVoice, retry) {
   render();
   let reply = null;
   try { reply = await H.talk(text, { voice: !!byVoice, retry }); }
-  catch (e) { toast('She couldn’t answer. ' + e.message); const ta = $('#talk-input'); if (ta && !ta.value && !retry) ta.value = text; }
+  catch (e) { toast('She couldn’t answer. ' + e.message); const ta = $('#talk-input') || $('#cabin-input'); if (ta && !ta.value && !retry) ta.value = text; }
   finally { ui.waitingReply = false; }
   ui.snap = await H.snapshot();
   render();
@@ -1016,5 +1018,5 @@ window.addEventListener('hashchange', () => go(location.hash.slice(1)));
     try { ui.snap = await H.snapshot(); break; }
     catch (e) { $('#notices').innerHTML = '<div class="notice"><span>Her screens couldn’t load. ' + esc(e.message) + ' Trying again…</span></div>'; await new Promise((r) => setTimeout(r, 3000)); }
   }
-  go(location.hash.slice(1) || 'talk');
+  go(ui.screen || location.hash.slice(1) || ((ui.snap.settings.cabin || {}).firstPage === false ? 'talk' : 'cabin'));
 })();

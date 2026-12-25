@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const { newId } = require('./store');
 const P = require('./prompts');
+const { hours, inBed, nightOf } = require('../core/day');
 
 function dayKey(t) { const d = new Date(t || Date.now()); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 function clamp(v) { return Math.max(0, Math.min(100, Math.round(v))); }
@@ -284,7 +285,8 @@ async function sleep(mind) {
     mind._sleepAgainAt = 0;
     if (mind.live) { mind.live.tick(true); mind.live.rest(3.5); mind.live.asleep = false; result.energyAfter = Math.round(mind.live.needs.energy * 100) / 100; mind.live.snapshot(true); }
     store.sleeps.add(result);
-    mind.state.lastSleepDate = dayKey(start);
+    // Which night it was: with sleep hours he picked, a night that starts after midnight is still the evening's before.
+    const st = mind.settings.get(); mind.state.lastSleepDate = dayKey(hours(st).picked && inBed(start, st) ? nightOf(start, st) : start);
     mind.state.lastSleepAt = end;
     mind.state.drives.energy = 95;
     mind.state.drives.frustration = clamp(mind.state.drives.frustration * 0.5);

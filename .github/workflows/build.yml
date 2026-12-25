@@ -77,17 +77,18 @@ jobs:
           mkdir -p "$HEARTH_AI_SHOTS"
           look() { # name, screen, scale, stand-in brain?
             export HEARTH_AI_HOME="$RUNNER_TEMP/home-$1" HEARTH_AI_SHOTS_NAME="${1#100}"
-            if [ "$4" = brain ]; then export HEARTH_AI_FAKE=1; else unset HEARTH_AI_FAKE; fi
+            if [ "$4" = brain ]; then export HEARTH_AI_FAKE=1 HEARTH_AI_CABIN_3D=force; else unset HEARTH_AI_FAKE HEARTH_AI_CABIN_3D; fi
             mkdir -p "$HEARTH_AI_HOME"
             echo '{"startHidden": false, "autostart": false}' > "$HEARTH_AI_HOME/settings.json"
-            timeout 400 xvfb-run -a -s "-screen 0 $2x24" npx electron . --no-sandbox --force-device-scale-factor=$3 > "$RUNNER_TEMP/$1.txt" 2>&1 || true
+            timeout ${LOOK_SECONDS:-400} xvfb-run -a -s "-screen 0 $2x24" npx electron . --no-sandbox --force-device-scale-factor=$3 > "$RUNNER_TEMP/$1.txt" 2>&1 || true
           }
           look 100 1600x1000 1 brain
           look 150 1920x1080 1.5 brain
           look 200 1920x1080 2 brain
           look handheld 1280x800 2 brain
           look nobrain 1920x1080 1.5 none
-          node test/ci/judge.js "$HEARTH_AI_SHOTS" 5
+          HEARTH_AI_SHOTS_ONLY=cabin HEARTH_REDUCE_MOTION=1 LOOK_SECONDS=900 look cabin 2560x1600 2 brain   # her cabin beside its approved boards
+          node test/ci/judge.js "$HEARTH_AI_SHOTS" 6
       - name: Save the pictures to ci/screenshots-out
         if: always() && github.event_name == 'push' && (contains(github.event.head_commit.message, '[shots]') || github.ref_name == 'ci/screenshots')
         run: |
