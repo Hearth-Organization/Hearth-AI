@@ -102,6 +102,9 @@ void main() {
 }`;
 const GLOW = `uniform vec3 uC; varying vec2 vU; void main() { float d = length(vU - .5) * 2.; gl_FragColor = vec4(uC * pow(max(1. - d, 0.), 2.4), 1.); }`;
 
+// Her own body lies on the bed itself; every other place is the floor she stands on.
+const HER_BASE = { lie: [0, 0.56, 0.47] };
+
 // Poses for a VRM body's bones in the room (radians); the arms hang from a T-pose.
 const DOWN = { leftUpperArm: [0, 0, -1.25], rightUpperArm: [0, 0, 1.25], leftLowerArm: [0, -0.2, 0], rightLowerArm: [0, 0.2, 0] };
 const FWD = (up, bend) => ({ leftUpperArm: [0, -up, -1.05], rightUpperArm: [0, up, 1.05], leftLowerArm: [0, -bend, 0], rightLowerArm: [0, bend, 0] });
@@ -114,6 +117,7 @@ export const ROOM_POSES = {
   cushion: { ...FWD(0.8, 1.2), ...LEGS(1.95, 2.0), spine: [0.12, 0, 0] },
   lie: { ...DOWN, leftUpperArm: [0, 0, -1.4], rightUpperArm: [0, 0, 1.4] },
 };
+const V3 = new THREE.Vector3();
 const BONES = ['spine', 'head', 'leftUpperArm', 'rightUpperArm', 'leftLowerArm', 'rightLowerArm', 'leftUpperLeg', 'rightUpperLeg', 'leftLowerLeg', 'rightLowerLeg'];
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
@@ -213,10 +217,16 @@ export class Room {
     this.bodyKey = key; this.clearBody();
     if (!b) return;
     if (b.kind === 'mesh') { this.meshBody(b); this.bodyKind = 'mesh'; } else if (b.kind === 'picture') { this.pictureBody(b); this.bodyKind = 'picture'; }
-    else if (b.kind === 'model') this.o.loadModel(b.url).then((m) => { if (this.dead || this.bodyKey !== key) { m.dispose(); return; } this.model = m; this.bodyKind = m.vrm ? 'vrm' : 'plain'; this.body = m.scene; this.bodyTop = m.height; this.her.add(m.scene); this.wake(1500); }).catch((e) => { console.warn('body', e && e.message); if (this.bodyKey === key && b.instead) { this.bodyKey = ''; this.setBody(b.instead); } });
+    else if (b.kind === 'model') this.o.loadModel(b.url).then((m) => { if (this.dead || this.bodyKey !== key) { m.dispose(); return; } this.model = m; this.bodyKind = m.vrm ? 'vrm' : 'plain'; this.body = m.scene; this.bodyTop = m.height; if (m.ithil) this.meet(m.ithil); this.her.add(m.scene); this.wake(1500); }).catch((e) => { console.warn('body', e && e.message); if (this.bodyKey === key && b.instead) { this.bodyKey = ''; this.setBody(b.instead); } });
     this.wake();
   }
-  clearBody() { if (this.body) { this.her.remove(this.body); if (this.model) this.model.dispose(); else this.body.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); } this.body = this.model = null; this.bodyKind = ''; }
+  clearBody() { this.lamps.front.castShadow = false; if (this.under) { this.her.remove(this.under); this.under.geometry.dispose(); this.under.material.dispose(); this.under = null; } if (this.model && this.model.ithil) this.model.ithil.dispose(); if (this.body) { this.her.remove(this.body); if (this.model) this.model.dispose(); else this.body.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); } this.body = this.model = null; this.bodyKind = ''; }
+  // Her own body: the room's light on her (with one shadow), her poses and what she holds, and a soft shadow under her.
+  meet(i) {
+    i.wear(this.u, TONE); for (const g of Object.values(i.props)) this.body.add(g);
+    this.r.shadowMap.enabled = true; this.r.shadowMap.type = THREE.PCFShadowMap; const f = this.lamps.front; f.castShadow = true; f.shadow.mapSize.set(1024, 1024); Object.assign(f.shadow.camera, { left: -1.15, right: 1.15, top: 1.15, bottom: -1.15, near: 1, far: 9 }); f.shadow.bias = -0.0006; f.shadow.normalBias = 0.006; f.shadow.radius = 3; f.shadow.intensity = 0.82; this.scene.add(f.target);
+    if (!this.under) { this.under = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({ vertexShader: PLAIN, fragmentShader: 'varying vec2 vU; void main() { float d = length(vU - .5) * 2.; gl_FragColor = vec4(0., 0., 0., .62 * pow(max(1. - d, 0.), 1.5)); }', transparent: true, depthWrite: false })); this.under.rotation.x = -Math.PI / 2; this.under.position.y = 0.032; this.her.add(this.under); }
+  }
   meshBody(b) {   // one of her built-in avatars: a floating one, about 16 inches wide
     const m = b.build ? b.build(0) : b.mesh, g = new THREE.Group(), by = {};
     for (const q of m.f) { const k = q[3]; const A = m.v[q[0]], B = m.v[q[1]], C = m.v[q[2]], c = [q[4], q[5], q[6]]; const n = new THREE.Vector3(...B).sub(new THREE.Vector3(...A)).cross(new THREE.Vector3(...C).sub(new THREE.Vector3(...A))), mid = new THREE.Vector3((A[0] + B[0] + C[0]) / 3 - c[0], (A[1] + B[1] + C[1]) / 3 - c[1], (A[2] + B[2] + C[2]) / 3 - c[2]); (by[k] = by[k] || []).push(...(n.dot(mid) < 0 ? [...A, ...C, ...B] : [...A, ...B, ...C])); }
@@ -307,6 +317,14 @@ export class Room {
       const s = SPOTS[this.at] || SPOTS.read, h = this.path ? 1.1 : this.want.close ? 1.4 : s.pose === 'lie' ? 0.86 : s.seat ? s.seat + 0.42 : 1.3, k = still ? 1 : Math.min(1, dt * 4);
       this.y = this.y == null ? h : this.y + (h - this.y) * k; b.position.y = this.y + (sl ? 0.008 : 0.03) * Math.sin(t * (sl ? 0.9 : 0.8 + n.energy)); b.rotation.y = sl ? 0.4 : 0.35 * Math.sin(t * 0.3); const z = (this.want.close ? 0.75 : 1) * (1 + 0.02 * Math.sin(t * (0.8 + 1.6 * n.energy))); b.scale.setScalar(0.21 * z * (this.want.speaking ? 1 + 0.06 * Math.abs(Math.sin(t * 9)) : 1));
     } else if (this.bodyKind === 'picture') { b.quaternion.copy(this.her.quaternion).invert().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(this.cam.position.x - this.her.position.x, this.cam.position.z - this.her.position.z)));
+    } else if (this.model && this.model.ithil) {
+      const m = this.model, i = m.ithil, w = this.want, name = !this.path && w.wave ? 'wave' : !this.path && this.at === 'talk' ? 'talk' : !this.path && this.at === 'window' ? 'window' : this.pose, base = (!this.path && HER_BASE[name]) || [0, 0, 0], k = still || this.jumped ? 1 : 1 - Math.pow(this.path ? 0.0005 : 0.03, dt);
+      b.rotation.set(0, 0, 0); if (this.jumped || still) b.position.set(...base); else b.position.lerp(V3.set(...base), k);
+      i.style(w.style === 'anime'); i.pose(name, k, { t, still, asleep: sl, talk: !!w.speaking, walk: this.path ? this.path.t * 0.98 : null, moving: this.settle < 0.9 && !this.jumped, cam: this.cam.position });
+      m.update(dt, { asleep: sl, level: this.level || 0, viseme: this.viseme, mood: w.mood, jumped: this.jumped }); this.jumped = false;
+      const sk = w.sky, dayish = (n) => (n === 'day' ? 1.4 : n === 'morning' ? 1.5 : n === 'evening' ? 1.95 : 1.8); i.gain.value = sl ? 2.1 : dayish(sk.from) * (1 - sk.mix) + dayish(sk.to) * sk.mix;   // so her skin and clothes sit in the room's own light
+      this.disc.visible = false; const h = this.her.position, f = this.lamps.front; f.target.position.set(h.x + b.position.x, 0.85, h.z); f.position.set(h.x + 1.0, 2.9, h.z + 3.6); f.target.updateMatrixWorld();
+      this.under.visible = name !== 'lie'; const sit = !!this.seat; this.under.scale.set(sit ? 1.1 : 0.75, sit ? 1.3 : 0.75, 1);
     } else if (this.model) {
       const m = this.model, pose = ROOM_POSES[this.pose] || ROOM_POSES.stand, lie = this.pose === 'lie', k = this.settle;
       b.rotation.set(lie ? -Math.PI / 2 : 0, 0, 0); b.position.set(0, lie ? this.seat + 0.09 : this.seat ? (this.seat + 0.09 - m.hips) * k : 0, lie ? m.height - 0.12 : 0);
